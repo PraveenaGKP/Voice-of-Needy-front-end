@@ -94,10 +94,10 @@ body{background:#f6fcff;color:var(--ink)}button:focus-visible,a:focus-visible,in
 .chart-frame{min-height:240px;display:grid;align-items:center}
 .wide-chart{display:block;min-height:0}
 
-.drawer.form-modal{display:flex;flex-direction:column;overflow:hidden}
+.drawer.form-modal{display:flex;flex-direction:column;height:fit-content;overflow:hidden}
 .drawer.form-modal .drawer-heading{flex:0 0 auto}
-.drawer.form-modal .drawer-content{flex:1 1 auto;max-height:none;overflow:auto;overscroll-behavior:contain;padding-bottom:0;scrollbar-width:thin;scrollbar-color:#7fcce9 #eaf7fc}
-.drawer.form-modal .action-form{min-height:100%}
+.drawer.form-modal .drawer-content{flex:1 1 auto;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;padding-bottom:0;scrollbar-width:thin;scrollbar-color:#7fcce9 #eaf7fc}
+.drawer.form-modal .action-form{min-height:0;grid-auto-rows:max-content}
 .drawer.form-modal .form-footer{position:sticky;bottom:0;z-index:3;margin:10px -23px 0;padding:14px 23px;background:linear-gradient(180deg,#ffffffef,#fff 28%);border-top:1px solid #cfeaf6;box-shadow:0 -10px 24px #006a9d0d}
 .form-field{gap:6px}
 .form-section-title{scroll-margin-top:18px}
@@ -171,3 +171,16 @@ button,input,select,textarea{font-size:var(--type-body)}
   .trainer-actions,.workflow-heading{flex-wrap:wrap}
   .table-footer{gap:8px;flex-wrap:wrap}
 }
+
+.form-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto}
+.form-footer .button{flex:0 0 auto;width:auto;height:40px;min-height:40px;max-height:40px;padding:0 14px;white-space:nowrap}
+.action-fields{display:grid;gap:12px}
+.attendance-roster{display:grid;gap:8px}
+.attendance-candidate{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:8px}
+.attendance-candidate small,.attendance-candidate [role="status"]{display:block}
+.attendance-candidate .toggle-field{display:flex;flex-wrap:nowrap}
+.attendance-candidate .toggle-field button{min-width:38px}
+.attendance-reason{grid-column:1/-1}
+.attendance-invalid{border-color:#b63339;background:#fff2f2}
+.attendance-invalid [role="status"]{color:#9c292e}
+@media(max-width:360px){.attendance-candidate{grid-template-columns:1fr}}

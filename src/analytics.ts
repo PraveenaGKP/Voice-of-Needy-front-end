@@ -1,3 +1,4 @@
+import {droppedOutAt} from './training.ts'
 import {AS_OF, CHECKS, DOMAINS, MILESTONES, MODULES, current, day, month} from './data'
 import type {Batch, Employer, Participant} from './data'
 import {absence, assessments, attendance, days, happened, improvement, journey, kept, mean, metrics, readinessDue, retention, status, suitability} from './metrics'
@@ -41,7 +42,7 @@ export function analytics(page:Page,s:Scope,assessmentType:'Baseline'|'Endline'=
       chart('Registered candidates by disability','Disability is collected during registration',by(p.filter(x=>happened(x.registered,at)),'disability'))]
     case 'Training':{
       const sessions=b.flatMap(x=>x.sessions)
-      const attendanceDays=en.flatMap(x=>x.attendance.filter(a=>a.date<=at).map(a=>({...a,n:days(x.enrolled,a.date)+1})))
+      const attendanceDays=en.flatMap(x=>x.attendance.filter(a=>a.date<=at).map(a=>({...a,n:a.day??days(x.enrolled,a.date)+1})))
       const recentDays=[1,6,11,16,21,26,31,36,41]
       return [
         chart('Curriculum delivery','Completed sessions against the approved plan',MODULES.map(label=>({label,value:sessions.filter(x=>x.module===label&&x.status==='Completed'&&x.date<=at).length,second:sessions.filter(x=>x.module===label).length,select:{label,batch:x=>x.sessions.some(t=>t.module===label&&t.status==='Completed'&&t.date<=at),person:x=>b.some(y=>y.id===x.batch&&y.sessions.some(t=>t.module===label&&t.status==='Completed'&&t.date<=at))}})),undefined,'Planned','Completed'),
@@ -133,8 +134,8 @@ export function dataQuality(s:Scope){
 }
 export function batchSummary(batch:Batch,s:Scope) {
   const rows=s.people.filter(x=>x.batch===batch.id&&happened(x.enrolled,s.at))
-  const completed=rows.filter(x=>happened(x.trained,s.at)).length
-  const dropped=rows.filter(x=>happened(x.dropout,s.at)&&!happened(x.reentry,s.at)).length
+  const completed=rows.filter(x=>happened(x.trained,s.at)&&!droppedOutAt(x,s.at)).length
+  const dropped=rows.filter(x=>droppedOutAt(x,s.at)).length
   return {rows,completed,dropped,active:batch.end>=s.at?rows.length-completed-dropped:0,
     attendance:mean(rows.flatMap(x=>x.attendance.filter(a=>a.date<=s.at).map(a=>a.present?100:0))),
     sessions:batch.sessions.filter(x=>x.status==='Completed'&&x.date<=s.at).length,

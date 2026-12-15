@@ -1,3 +1,5 @@
+import {AttendanceForm} from './attendance-form'
+import {droppedOutAt,localToday} from './training'
 import {Component, Suspense, lazy, useEffect, useMemo, useRef, useState} from 'react'
 import type {ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -16,7 +18,7 @@ import {analytics,dataQuality,journeyStats,tasks} from './analytics'
 import type {Selection} from './analytics'
 import {ACTIONS,MOBILISATION_CSV_HEADER,quickAction} from './actions'
 import type {Action} from './actions'
-import {ActionForm,BarPanel,Drawer,Empty,MetricCard,Panel,RetentionPanel,Table,TrendPanel,integer} from './components'
+import {ActionForm,BarPanel,Drawer,Empty,FormFooter,MetricCard,Panel,RetentionPanel,Table,TrendPanel,integer} from './components'
 import {BatchDetail,EmployerDetail,ParticipantDetail,QualityIntro,batchRecords,employerRecords,followupRecords,mobilisationRecords,personRecords,placementAttemptRecords} from './records'
 import type {Detail} from './records'
 import {LanguageProvider, savedMessage, translate, useLanguage} from './i18n'
@@ -100,8 +102,8 @@ function FiltersBar({filters,set,store,pick,clear,tx,page}:{filters:Filters;set:
     {keys.length>0&&<div className="chips"><span>{tx('Active filters')}</span>{keys.map(k=><button key={k} onClick={()=>set({...filters,[k]:''})}>{k==='fy'?'FY '+filters[k]:filters[k]} <X size={13}/></button>)}<button className="clear-link" onClick={clear}>{tx('Clear all')}</button></div>}
   </div>
 }
-function Hero({page,tx}:{page:Page;openReport?:()=>void;tx:(s:string)=>string}){
-  return <div className={'page-intro '+(page==='Overview'?'overview-intro':'')}><div><h1>{pageNumber(page)}. {tx(titles[page])}</h1></div></div>
+function Hero({page,tx,children}:{page:Page;children?:ReactNode;tx:(s:string)=>string}){
+  return <div className={'page-intro '+(page==='Overview'?'overview-intro':'')}><div><h1>{pageNumber(page)}. {tx(titles[page])}</h1></div>{children}</div>
 }
 const stageColours=['#006a9d','#0086c4','#009fe3','#56c9f2','#f79ac6','#f75ca8','#d83f8a','#a92d6b']
 function JourneyPanel({scope,select,title,page}:{scope:Scope;select:(s:Selection)=>void;title:string;page:string}){
@@ -163,22 +165,27 @@ function TrainingSummary({scope}:{scope:Scope}){
   return <Panel title={numbered('Training',5,'Session completion by active batch')} className="training-summary"><div className="scroll-table"><table><thead><tr><th>Batch</th><th>Overall</th>{MODULES.map(module=><th key={module}>{module}</th>)}</tr></thead><tbody>{active.map(batch=>{const completed=batch.sessions.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <tr key={batch.id}><td><strong>{batch.id}</strong></td><td>{batch.sessions.length?Math.round(100*completed.length/batch.sessions.length):0}%</td>{MODULES.map(module=>{const planned=batch.sessions.filter(session=>session.module===module);const done=planned.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <td key={module}>{planned.length?Math.round(100*done.length/planned.length):0}%</td>})}</tr>})}</tbody></table></div></Panel>
 }
 function AttendanceByDay({scope}:{scope:Scope}){
+  const {tx}=useLanguage()
   const active=scope.batches.filter(batch=>batch.start<=scope.at&&batch.end>=scope.at)
-  const daily=Array.from({length:44},(_,index)=>{const dayNo=index+1;const row:Record<string,string|number>={day:'Day '+dayNo};const all:number[]=[];for(const batch of active){const values=scope.people.filter(p=>p.batch===batch.id).flatMap(p=>p.attendance.filter(a=>days(p.enrolled,a.date)===index).map(a=>a.present?100:0));row[batch.id]=mean(values)??0;all.push(...values)}row.Overall=mean(all)??0;return row})
-  const data=Array.from({length:9},(_,index)=>{const rows=daily.slice(index*5,index*5+5);const row:Record<string,string|number>={week:'Week '+(index+1)};for(const key of ['Overall',...active.map(b=>b.id)])row[key]=mean(rows.map(r=>Number(r[key]??0)))??0;return row})
+  const visible=active.length?active:scope.batches
+  const cohorts=['Overall',...visible.map(batch=>batch.id)]
+  const logs=scope.people.filter(person=>visible.some(batch=>batch.id===person.batch)).flatMap(person=>
+    person.attendance.filter(mark=>mark.date<=scope.at).map(mark=>({batch:person.batch,day:mark.day??days(person.enrolled,mark.date)+1,present:mark.present?100:0})))
+  const rate=(key:string,first:number,last:number)=>mean(logs.filter(mark=>(key==='Overall'||mark.batch===key)&&mark.day>=first&&mark.day<=last).map(mark=>mark.present))
+  const daily=Array.from({length:45},(_,index)=>({day:index+1,rates:Object.fromEntries(cohorts.map(key=>[key,rate(key,index+1,index+1)]))}))
+  const data=Array.from({length:9},(_,index)=>({week:tx('Week {week}').replace('{week}',String(index+1)),...Object.fromEntries(cohorts.map(key=>[key,rate(key,index*5+1,index*5+5)]))}))
+  const showRate=(value:number|null)=>value===null?'—':Math.round(value)+'%'
   const colours=['#009fe3','#f75ca8','#006a9d','#a92d6b','#56c9f2']
-  return <Panel title={numbered('Training',6,'Weekly attendance by batch')} className="attendance-days"><div className="chart-frame wide-chart"><ResponsiveContainer width="100%" height={300} minWidth={720}><BarChart data={data} margin={{top:10,right:18,left:-6,bottom:10}}><CartesianGrid vertical={false} stroke="#dff4fc"/><XAxis dataKey="week" tick={{fontSize:14,fill:'#3c6174'}}/><YAxis domain={[0,100]} tickFormatter={value=>value+'%'} tick={{fontSize:14,fill:'#3c6174'}}/><Tooltip formatter={value=>Math.round(Number(value))+'%'}/><Legend/>{['Overall',...active.map(b=>b.id)].map((key,index)=><Bar key={key} dataKey={key} fill={colours[index%colours.length]} radius={[4,4,0,0]} maxBarSize={22} isAnimationActive={false}/>)}</BarChart></ResponsiveContainer></div><details className="attendance-details"><summary>View daily attendance table</summary><div className="scroll-table"><table><thead><tr><th>Training day</th><th>Overall</th>{active.map(b=><th key={b.id}>{b.id}</th>)}</tr></thead><tbody>{daily.map(row=><tr key={row.day}><td>{row.day}</td><td>{Math.round(Number(row.Overall))}%</td>{active.map(b=><td key={b.id}>{Math.round(Number(row[b.id]))}%</td>)}</tr>)}</tbody></table></div></details></Panel>
+  return <Panel title={numbered('Training',6,'Weekly attendance by batch')} className="attendance-days"><div className="chart-frame wide-chart"><ResponsiveContainer width="100%" height={300} minWidth={720}><BarChart data={data} margin={{top:10,right:18,left:-6,bottom:10}}><CartesianGrid vertical={false} stroke="#dff4fc"/><XAxis dataKey="week" tick={{fontSize:14,fill:'#3c6174'}}/><YAxis domain={[0,100]} tickFormatter={value=>value+'%'} tick={{fontSize:14,fill:'#3c6174'}}/><Tooltip formatter={value=>Math.round(Number(value))+'%'}/><Legend/>{cohorts.map((key,index)=><Bar key={key} dataKey={key} fill={colours[index%colours.length]} radius={[4,4,0,0]} maxBarSize={22} isAnimationActive={false}/>)}</BarChart></ResponsiveContainer></div><details className="attendance-details"><summary>View daily attendance table</summary><div className="scroll-table"><table><thead><tr><th>Training day</th><th>Overall</th>{visible.map(b=><th key={b.id}>{b.id}</th>)}</tr></thead><tbody>{daily.map(row=><tr key={row.day}><td>{tx('Day {day}').replace('{day}',String(row.day))}</td><td>{showRate(row.rates.Overall)}</td>{visible.map(b=><td key={b.id}>{showRate(row.rates[b.id])}</td>)}</tr>)}</tbody></table></div></details></Panel>
 }
-function TrainingOperations({scope,start,canEdit}:{scope:Scope;start:(action:Action,defaults?:Record<string,string>)=>void;canEdit:boolean}){
+function TrainingOperations({scope,start,openAttendance,canEdit}:{scope:Scope;start:(action:Action)=>void;openAttendance:()=>void;canEdit:boolean}){
+  const {tx}=useLanguage()
   const [page,setPage]=useState(0)
-  const dropout=scope.people.filter(p=>happened(p.dropout,scope.at)&&!happened(p.reentry,scope.at))
-  const reasons=[...new Map(dropout.map(p=>[p.dropoutReason,0]))].map(([reason])=>({reason:reason||'Missing data',count:dropout.filter(p=>p.dropoutReason===reason).length})).sort((a,b)=>b.count-a.count).slice(0,3)
-  const personAction=ACTIONS.Training.find(a=>a.title==='Record dropout or re-entry')!
-  const attendanceAction=ACTIONS.Training.find(a=>a.title==='Take session attendance')!
-  const sessionAction=ACTIONS.Training.find(a=>a.title==='Mark session completion or status')!
-  const moduleAction=ACTIONS.Training.find(a=>a.title==='Mark module complete')!
+  const dropout=scope.people.filter(p=>droppedOutAt(p,scope.at))
+  const reasons=[...new Set(dropout.map(p=>p.dropoutReason))].map(reason=>({reason:reason||'Missing data',count:dropout.filter(p=>p.dropoutReason===reason).length})).sort((a,b)=>b.count-a.count).slice(0,3)
+  const complete=ACTIONS.Training.find(a=>a.title==='Mark session / module complete')!
   const pageSize=5,total=Math.max(1,Math.ceil(scope.batches.length/pageSize)),safe=Math.min(page,total-1),shown=scope.batches.slice(safe*pageSize,(safe+1)*pageSize)
-  return <Panel title={numbered('Training',7,'Dropouts and training updates')} className="training-operations"><div className="training-ops-grid"><div><h3>Dropouts by batch</h3>{shown.map(b=>{const count=dropout.filter(p=>p.batch===b.id).length;return <div className="ops-row" key={b.id}><span>{b.id}</span><strong>{count}</strong></div>})}<div className="ops-pagination"><span>{scope.batches.length?`${safe*pageSize+1}–${Math.min((safe+1)*pageSize,scope.batches.length)} of ${scope.batches.length}`:'0'} batches</span><div><button className="button secondary" disabled={safe===0} onClick={()=>setPage(safe-1)}>Previous</button><span>{safe+1} / {total}</span><button className="button secondary" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}>Next</button></div></div></div><div><h3>Top dropout reasons</h3>{reasons.map(r=><div className="ops-row" key={r.reason}><span>{r.reason}</span><strong>{r.count}</strong></div>)}</div></div>{canEdit&&<div className="trainer-actions"><div><strong>Trainer updates</strong><span>Attendance, dropout, session and module completion</span></div><div><button className="button secondary" onClick={()=>start(attendanceAction)}>Take attendance</button><button className="button secondary" onClick={()=>start(personAction)}>Record dropout</button><button className="button secondary" onClick={()=>start(sessionAction)}>Complete session</button><button className="button primary" onClick={()=>start(moduleAction)}>Complete module</button></div></div>}</Panel>
+  return <Panel title={numbered('Training',7,'Dropouts and training updates')} className="training-operations"><div className="training-ops-grid"><div><h3>Dropouts by batch</h3>{shown.map(b=>{const count=dropout.filter(p=>p.batch===b.id).length;return <div className="ops-row" key={b.id}><span>{b.id}</span><strong>{count}</strong></div>})}<div className="ops-pagination"><span>{scope.batches.length?`${safe*pageSize+1}–${Math.min((safe+1)*pageSize,scope.batches.length)} of ${scope.batches.length}`:'0'} batches</span><div><button className="button secondary" disabled={safe===0} onClick={()=>setPage(safe-1)}>Previous</button><span>{safe+1} / {total}</span><button className="button secondary" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}>Next</button></div></div></div><div><h3>Top dropout reasons</h3>{reasons.map(r=><div className="ops-row" key={r.reason}><span>{r.reason}</span><strong>{r.count}</strong></div>)}</div></div>{canEdit&&<div className="trainer-actions"><div><strong>{tx('Trainer updates')}</strong><span>{tx('Attendance and session or module completion')}</span></div><div><button className="button secondary" onClick={openAttendance}>{tx('Take attendance')}</button><button className="button primary" onClick={()=>start(complete)}>{tx(complete.title)}</button></div></div>}</Panel>
 }
 function AssessmentBatchEntry({scope,store,saveStore}:{scope:Scope;store:Store;saveStore:(s:Store,item:string)=>void}){
   const {tx}=useLanguage()
@@ -197,7 +204,7 @@ function AssessmentBatchEntry({scope,store,saveStore}:{scope:Scope;store:Store;s
     saveStore(updated,'Module scores')
     setScores({})
   })
-  return <Panel title="Batch assessment entry" className="assessment-batch"><div className="batch-entry-controls"><label>Batch<select value={batch} onChange={e=>setBatch(e.target.value)}>{scope.batches.map(b=><option key={b.id}>{b.id}</option>)}</select></label><label>Module<select value={module} onChange={e=>setModule(e.target.value as typeof module)}>{MODULES.map(m=><option key={m}>{m}</option>)}</select></label><label>Assessment type<select value={phase} onChange={e=>setPhase(e.target.value as typeof phase)}><option>Baseline</option><option>Endline</option></select></label></div><div className="assessment-score-list">{people.slice(0,30).map(p=><label key={p.key}><span><strong>{p.name}</strong><small>{p.candidateId}</small></span><input type="number" min="0" max="100" placeholder="Score" value={scores[p.key]??''} onChange={e=>setScores(v=>({...v,[p.key]:e.target.value}))}/></label>)}</div><p className="pending-note">The final module questionnaires are pending. This workflow stores baseline and endline scores separately for every module.</p><button className="button primary" onClick={save} disabled={saving}>{tx(saving?'Saving…':'Save module scores')}</button>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}</Panel>
+  return <Panel title="Batch assessment entry" className="assessment-batch"><form className="action-form" onSubmit={event=>{event.preventDefault();void save()}}><div className="batch-entry-controls"><label>Batch<select value={batch} onChange={e=>setBatch(e.target.value)}>{scope.batches.map(b=><option key={b.id}>{b.id}</option>)}</select></label><label>Module<select value={module} onChange={e=>setModule(e.target.value as typeof module)}>{MODULES.map(m=><option key={m}>{m}</option>)}</select></label><label>Assessment type<select value={phase} onChange={e=>setPhase(e.target.value as typeof phase)}><option>Baseline</option><option>Endline</option></select></label></div><div className="assessment-score-list">{people.slice(0,30).map(p=><label key={p.key}><span><strong>{p.name}</strong><small>{p.candidateId}</small></span><input type="number" min="0" max="100" placeholder="Score" value={scores[p.key]??''} onChange={e=>setScores(v=>({...v,[p.key]:e.target.value}))}/></label>)}</div><p className="pending-note">The final module questionnaires are pending. This workflow stores baseline and endline scores separately for every module.</p>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<FormFooter close={()=>setScores({})} saving={saving} label="Save module scores"/></form></Panel>
 }
 function InlineMobilisationForms({store,scope,saveStore}:{store:Store;scope:Scope;saveStore:(s:Store,item:string)=>void}){
   const [mode,setMode]=useState<'verify'|'follow'|null>(null)
@@ -212,7 +219,7 @@ function MobilisationTables({scope,store,open,start,notify,canEdit}:{scope:Scope
   const months=[...new Set(scope.people.map(p=>p.contacted.slice(0,7)))].sort().reverse()
   const people=scope.people.filter(p=>(!mobiliser||p.mobiliser===mobiliser)&&(!monthFilter||p.contacted.startsWith(monthFilter))&&(!candidate.trim()||(p.name+' '+p.candidateId).toLowerCase().includes(candidate.trim().toLowerCase())))
   const download=()=>{
-    const csv=MOBILISATION_CSV_HEADER.join(',')+'\r\nDEMO-001,Demo Candidate,9000000000,2026-11-01,Secondary'
+    const csv=MOBILISATION_CSV_HEADER.join(',')+'\r\nDEMO-001,Demo Candidate,9000000000,2026-11-01,Secondary,'
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
     const link=document.createElement('a');link.href=url;link.download='vnf-monthly-mobilisation-template.csv';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
@@ -240,7 +247,7 @@ function MoreInsights({title='More insights',children}:{title?:string;detail:str
   const {tx}=useLanguage()
   return <details className="more-insights"><summary><span><strong>{tx(title)}</strong></span><span>{tx('View')} <ChevronDown size={16}/></span></summary><div className="more-insights-content">{children}</div></details>
 }
-type Overlay={kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
+type Overlay={kind:'attendance';batch?:string}|{kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
 const actionDescription:Partial<Record<Page,string>>={Mobilisation:'Candidate mobilisation and registration records',Training:'Batches',Assessment:'Candidate assessments','Employment Readiness':'Candidate readiness','Placement & Retention':'Placement and follow-up records',Employers:'Employer pipeline'}
 function Dashboard(){
   const [store,setStore]=useState(seed)
@@ -304,7 +311,16 @@ function Dashboard(){
   },[])
   useEffect(()=>{localStorage.setItem('vnf-ids-nav-collapsed',String(navCollapsed))},[navCollapsed])
   useEffect(()=>{if(!actionMenu)return;const hide=(event:KeyboardEvent)=>{if(event.key==='Escape')setActionMenu(false)};window.addEventListener('keydown',hide);return()=>window.removeEventListener('keydown',hide)},[actionMenu])
-  const base=useMemo(()=>scoped(store,filters),[store,filters])
+  const base=useMemo(()=>{
+    const today=localToday()
+    const at=page==='Training'||page==='Employment Readiness'
+      ? store.batches.reduce((latest,batch)=>{
+        const lastDay=(batch.attendanceSheets??[]).reduce((date,sheet)=>sheet.day!==null&&sheet.date>date?sheet.date:date,latest)
+        return page==='Training'?batch.sessions.reduce((date,session)=>session.status==='Completed'&&session.date<=today&&session.date>date?session.date:date,lastDay):lastDay
+      },AS_OF)
+      : AS_OF
+    return scoped(store,filters,at)
+  },[store,filters,page])
   const scope=base
   const cards=metrics(page,scope).slice(0,4).map((card,index)=>
     page==='Overview'&&index===3&&!ASSESSMENT_ENABLED
@@ -329,13 +345,16 @@ function Dashboard(){
     if(!currentOverlay)return null
     const item=currentOverlay
     let title='', subtitle='FICTIONAL DEMONSTRATION DATA', body:ReactNode=null
-    if(item.kind==='form'){
+    if(item.kind==='attendance'){
+      title='Take attendance'
+      body=<AttendanceForm store={store} batches={item.batch?store.batches.filter(batch=>batch.id===item.batch):scope.batches} initialBatch={item.batch} close={close} save={(next,message)=>{setStore(next);close();requestAnimationFrame(()=>notify(message))}}/>
+    }else if(item.kind==='form'){
       title=item.action.title;body=<ActionForm action={item.action} store={store} scope={item.defaults?.record?base:scope} defaults={item.defaults} close={close} save={s=>{setStore(s);close();requestAnimationFrame(()=>notify(item.action.title,true))}}/>
     }else if(item.kind==='detail'){
       const {detail:d}=item
       const p=store.people.find(p=>p.key===d.id), b=store.batches.find(b=>b.id===d.id), e=store.employers.find(e=>e.id===d.id)
       if(d.kind==='person'&&p){title=p.name||p.candidateId;subtitle=p.candidateId+' · CANDIDATE RECORD';body=<ParticipantDetail p={p} store={store} scope={scope} page={page} start={start} canEditPage={canEditPage}/>}
-      if(d.kind==='batch'&&b){title=b.id;subtitle='BATCH WORKSPACE';body=<BatchDetail batch={b} scope={scope} store={store} open={openDetail} start={start} notify={notify} saveStore={saveStore} canEdit={canEditPage('Training')}/>}
+      if(d.kind==='batch'&&b){title=b.id;subtitle='BATCH WORKSPACE';body=<BatchDetail batch={b} scope={scope} store={store} open={openDetail} start={start} notify={notify} openAttendance={()=>push({kind:'attendance',batch:b.id})} canEdit={canEditPage('Training')}/>}
       if(d.kind==='employer'&&e){title=e.name;subtitle=e.id+' · EMPLOYER PROFILE';body=<EmployerDetail employer={e} scope={scope} store={store} open={openDetail} start={start} notify={notify} canEdit={canEditPage('Employers')}/>}
     }else if(item.kind==='metric'){
       const m=cards[item.index];title=numbered(page,item.index+1,m.name);subtitle='KPI DRILL-DOWN'
@@ -356,7 +375,7 @@ function Dashboard(){
     }
     if(!body)body=<Empty title="Record unavailable" detail="Return to the records and choose another item."/>
     const key=item.kind+(item.kind==='detail'?item.detail.id:item.kind==='form'?item.action.title:item.kind==='task'||item.kind==='quality'?item.name:'')
-    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
+    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
   }
   return <LanguageProvider value={{language,tx}}><>
     <Sidebar page={page} go={go} open={mobile} close={()=>setMobile(false)} about={()=>{push({kind:'about'});setMobile(false)}} tx={tx} collapsed={navCollapsed} toggle={()=>setNavCollapsed(value=>!value)}/>
@@ -371,10 +390,13 @@ function Dashboard(){
       </header>
       <FiltersBar key={page+language} page={page} filters={filters} set={updateFilters} store={store} clear={()=>setFilters({...FILTERS,fy:'2026–27'})} tx={tx}/>
       <main id="main-content">
-        <Hero page={page} tx={tx}/>
+        <Hero page={page} tx={tx}>{page==='Training'&&canEdit&&<div className="page-actions">
+          <button className="button secondary" onClick={()=>start(actions.find(a=>a.title==='Create batch')!)}>{tx('Create batch')}</button>
+          <button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Enroll candidate')!)}><Plus size={16}/> {tx('Enroll candidate')}</button>
+        </div>}</Hero>
         <div className="section-heading"><div><h2>{tx('Key indicators')}</h2></div>
           {canEdit&&page==='Assessment'&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Record assessment')!)}><Plus size={17}/> {tx('Record assessment')}</button>}
-          {canEdit&&['Placement & Retention','Employers'].includes(page)&&<div className="page-actions"><button className="button primary" onClick={()=>start(actions[0])}><Plus size={17}/> {tx(page==='Placement & Retention'?'Add Placement Record':actions[0].title)}</button><button className="button secondary" aria-expanded={actionMenu} onClick={()=>setActionMenu(!actionMenu)}><Ellipsis size={17}/> <span>{tx('Actions')}</span></button>{actionMenu&&<><button className="popover-scrim" aria-label="Dismiss actions" onClick={()=>setActionMenu(false)}/><div className="action-menu">{actions.slice(1).map(a=><button key={a.title} onClick={()=>start(a)}>{tx(a.title)}</button>)}</div></>}</div>}
+          {canEdit&&['Placement & Retention','Employers'].includes(page)&&<div className="page-actions">{page==='Employers'&&<button className="button primary" onClick={()=>start(actions[0])}><Plus size={17}/> {tx(actions[0].title)}</button>}<button className="button secondary" aria-expanded={actionMenu} onClick={()=>setActionMenu(!actionMenu)}><Ellipsis size={17}/> <span>{tx('Actions')}</span></button>{actionMenu&&<><button className="popover-scrim" aria-label="Dismiss actions" onClick={()=>setActionMenu(false)}/><div className="action-menu">{actions.slice(1).filter(a=>page!=='Placement & Retention'||a.title!=='Add Follow-up Record').map(a=><button key={a.title} onClick={()=>start(a)}>{tx(a.title)}</button>)}</div></>}</div>}
         </div>
         {!canEdit&&<div className="read-only-banner"><ShieldCheck size={17}/><span><strong>{tx('View only')}</strong> · {tx('You have view access on this page.')}</span></div>}
         {page==='Assessment'&&<div className="warning"><CircleHelp size={19}/><div><strong>{tx('Assessment definition pending')}</strong><p>{tx('Agree comparable instruments and improvement thresholds before treating these results as official.')} {tx('The demo currently uses')} {store.threshold} {tx('points.')}</p></div>{canEdit&&<button className="button secondary" onClick={()=>start(actions[actions.length-1])}>{tx('Configure threshold')}</button>}</div>}
@@ -385,10 +407,10 @@ function Dashboard(){
           <TrendPanel title={numbered(page,10,'Monthly program activity')} scope={scope} select={chartSelect} page={page}/>
           <div className="chart-grid">{charts.slice(0,2).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,11+i,spec.title)}} select={chartSelect} page={page}/>)}</div>
         </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={scope} store={store} open={openDetail} start={start} notify={notify} canEdit={canEdit}/></>
-        :page==='Training'?<><TrainingSummary scope={scope}/><AttendanceByDay scope={scope}/><TrainingOperations scope={scope} start={start} canEdit={canEdit}/><Table title={numbered(page,8,'Batches and enrollment')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify} action={canEdit?<div className="page-actions"><button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Enroll candidate')!)}><Plus size={16}/> Enroll candidate</button><button className="button secondary" onClick={()=>start(actions.find(a=>a.title==='Create batch')!)}>Create batch</button></div>:undefined}/></>
+        :page==='Training'?<><TrainingSummary scope={scope}/><AttendanceByDay scope={scope}/><TrainingOperations scope={scope} start={start} openAttendance={()=>push({kind:'attendance'})} canEdit={canEdit}/><Table title={numbered(page,8,'Batches and enrollment')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
         :page==='Assessment'?<><div className="chart-grid">{numberedCharts.slice(0,4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><div className="chart-grid">{numberedCharts.slice(4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div>{canEdit&&<AssessmentBatchEntry scope={scope} store={store} saveStore={saveStore}/>}<Table title={numbered(page,12,'Batches')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
-        :page==='Employment Readiness'?<><div className="chart-grid"><BarPanel spec={{...charts[0],title:numbered(page,5,charts[0].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[2],title:numbered(page,6,charts[2].title),primary:'Placement-ready',second:'Due candidates'}} select={chartSelect} page={page}/><BarPanel spec={{...charts[3],title:numbered(page,7,charts[3].title)}} select={chartSelect} page={page}/></div><div className="readiness-quick"><strong>Quick filters</strong>{[['profile','Incomplete profiles'],['documents','Unverified documents'],['resume','Missing resumes']].map(([key,label])=><button key={key} aria-pressed={readinessFilter===key} onClick={()=>setReadinessFilter(readinessFilter===key?'':key)}>{label}</button>)}</div><Table title={numbered(page,8,'Candidate readiness')} {...personRecords(readinessPeople,scope,store,openDetail,page)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(ACTIONS['Employment Readiness'].find(a=>a.title==='Update trainer readiness')!)}><Plus size={15}/> Update trainer readiness</button>:undefined}/></>
-        :page==='Placement & Retention'?<><div className="workflow-heading"><div><span>Placement workflow</span><h2>Placement opportunities and outcomes</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Placement Record')!)}>Add Placement Record</button>}</div><div className="chart-grid"><FunnelPanel title={numbered(page,5,charts[0].title)} spec={charts[0]}/>{charts.slice(1,7).map((spec,index)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,6+index,spec.title)}} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,12,'Placement records')} {...placementAttemptRecords(scope,store,openDetail)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Placement Record')!)}>Add Placement Record</button>:undefined}/><div className="workflow-heading retention"><div><span>Post-placement follow-up</span><h2>Retention and employment status</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Follow-up Record')!)}>Add Follow-up Record</button>}</div><div className="retention-group"><RetentionPanel title={numbered(page,13,'Employment retention by milestone')} scope={scope} select={chartSelect} page={page}/><div className="chart-grid"><BarPanel spec={{...charts[7],title:numbered(page,14,charts[7].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[8],title:numbered(page,15,charts[8].title)}} select={chartSelect} page={page}/></div></div><Table title={numbered(page,16,'Follow-up records')} {...followupRecords(scope,openDetail)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Follow-up Record')!)}>Add Follow-up Record</button>:undefined}/></>
+        :page==='Employment Readiness'?<><div className="chart-grid"><BarPanel spec={{...charts[0],title:numbered(page,5,charts[0].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[2],title:numbered(page,6,charts[2].title),primary:'Placement-ready',second:'Due candidates'}} select={chartSelect} page={page}/><BarPanel spec={{...charts[3],title:numbered(page,7,charts[3].title)}} select={chartSelect} page={page}/></div><div className="readiness-quick"><strong>Quick filters</strong>{[['profile','Incomplete profiles'],['documents','Unverified documents'],['resume','Missing resumes']].map(([key,label])=><button key={key} aria-pressed={readinessFilter===key} onClick={()=>setReadinessFilter(readinessFilter===key?'':key)}>{label}</button>)}</div><Table title={numbered(page,8,'Candidate readiness')} {...personRecords(readinessPeople,scope,store,openDetail,page)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(ACTIONS['Employment Readiness'].find(a=>a.title==='Update candidate readiness')!)}><Plus size={15}/> {tx('Update candidate readiness')}</button>:undefined}/></>
+        :page==='Placement & Retention'?<><div className="workflow-heading"><div><span>Placement workflow</span><h2>Placement opportunities and outcomes</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Placement Record')!)}>{tx('Add Placement Record')}</button>}</div><div className="chart-grid"><FunnelPanel title={numbered(page,5,charts[0].title)} spec={charts[0]}/>{charts.slice(1,7).map((spec,index)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,6+index,spec.title)}} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,12,'Placement records')} {...placementAttemptRecords(scope,store,openDetail)} notify={notify}/><div className="workflow-heading retention"><div><span>Post-placement follow-up</span><h2>Retention and employment status</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Follow-up Record')!)}>{tx('Add Follow-up Record')}</button>}</div><div className="retention-group"><RetentionPanel title={numbered(page,13,'Employment retention by milestone')} scope={scope} select={chartSelect} page={page}/><div className="chart-grid"><BarPanel spec={{...charts[7],title:numbered(page,14,charts[7].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[8],title:numbered(page,15,charts[8].title)}} select={chartSelect} page={page}/></div></div><Table title={numbered(page,16,'Follow-up records')} {...followupRecords(scope,openDetail)} notify={notify}/></>
         :page==='Employers'?<><div className="chart-grid">{numberedCharts.map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,13,'Employer pipeline')} {...workspace} notify={notify}/></>:null}
         <footer className="main-footer"><span>Voice of Needy Foundation · Livelihood Integrated Data System</span><span><FlaskConical size={14}/> All records and figures are fictional.</span></footer>
       </main>

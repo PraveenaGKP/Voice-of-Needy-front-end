@@ -11,6 +11,7 @@ import {formFields} from './actions'
 import type {Action} from './actions'
 import {useLanguage} from './i18n'
 import {useSave} from './save'
+import {commitRegistration} from './registration'
 
 export const integer=(n:number)=>new Intl.NumberFormat('en-IN').format(n)
 export const valueText=(n:number|null,unit='')=>n===null?'—': (unit==='%'||unit===' pts'?n.toFixed(1):new Intl.NumberFormat('en-IN',{maximumFractionDigits:1}).format(n))+unit
@@ -67,7 +68,7 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
     <div className="table-tools"><label className="table-search" htmlFor={searchId}><Search size={16}/><input id={searchId} aria-label="Search records" placeholder={tx('Search records…')} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label><label className="select-control"><select aria-label={tx('Filter table status')} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}><option value="">{tx(statusOptions?'All':'All statuses')}</option>{states.map(s=><option key={s} value={s}>{tx(s)}</option>)}</select><ChevronDown size={14}/></label></div>
     {shown.length?<div className="scroll-table" tabIndex={0} role="region" aria-label={tx('Scrollable table: {title}').replace('{title}',tx(title))}><table><thead><tr>{columns.map(c=><th className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key} aria-sort={sort.key===c.key?(sort.asc?'ascending':'descending'):'none'}><button onClick={()=>{setSort({key:c.key,asc:sort.key!==c.key||!sort.asc});setPage(0)}}>{tx(c.label)}<ChevronsUpDown size={12}/></button></th>)}</tr></thead><tbody>{shown.map(row=><tr key={row.id} tabIndex={0} onClick={row.open} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();row.open()}}} aria-label={'Open '+String(row.values[columns[0]?.key]??row.id)}>{columns.map((c,i)=>{
       const cell=row.values[c.key]??'—'
-      return <td className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key}>{i===0?<button className="record-link" onClick={e=>{e.stopPropagation();row.open()}}>{cell}<ArrowUpRight size={12}/></button>:c.status?<Badge>{String(cell)}</Badge>:cell}</td>
+      return <td className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key}>{i===0?<button className="record-link" onClick={e=>{e.stopPropagation();row.open()}}>{cell}<ArrowUpRight size={12}/></button>:c.status?<Badge>{String(cell)}</Badge>:c.key==='registrationId'?tx(String(cell)):cell}</td>
     })}</tr>)}</tbody></table></div>:<Empty/>}
     <div className="table-footer"><span>{matching.length?integer(safe*size+1)+'–'+integer(safe*size+shown.length)+' of '+integer(matching.length):'0'} {tx('records')}</span><div><button aria-label="Previous page" className="icon-button" disabled={safe===0} onClick={()=>setPage(safe-1)}><ChevronLeft size={17}/></button><span>{total?safe+1:0} / {total}</span><button aria-label="Next page" className="icon-button" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}><ChevronRight size={17}/></button></div></div>
   </section>
@@ -79,6 +80,10 @@ export function Drawer({title,close,children,notices,modal=false}:{title:string;
   useEffect(()=>{const dialog=ref.current;dialog?.showModal();return ()=>{dialog?.close()}},[])
   return <dialog className={'drawer '+(modal?'form-modal':'')} ref={ref} aria-labelledby={heading} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===e.currentTarget){const {left,right,top,bottom}=e.currentTarget.getBoundingClientRect();if(e.clientX<left||e.clientX>right||e.clientY<top||e.clientY>bottom)close()}}}><div className="drawer-heading"><div><h2 id={heading}>{tx(title)}</h2></div><button className="icon-button" aria-label="Close drawer" onClick={close}><X size={21}/></button></div><div className="drawer-content">{children}</div>{notices}</dialog>
 }
+export function FormFooter({close,saving=false,reading=false,label='Save update'}:{close:()=>void;saving?:boolean;reading?:boolean;label?:string}){
+  const {tx}=useLanguage()
+  return <div className="form-footer"><button type="button" className="button secondary" onClick={close} disabled={saving}>{tx('Cancel')}</button><button type="submit" className="button primary" disabled={reading||saving}>{tx(saving?'Saving…':reading?'Reading file…':label)}</button></div>
+}
 export function ActionForm({action,store,scope,defaults,save,close}:{action:Action;store:Store;scope:Scope;defaults?:Record<string,string>;save:(s:Store)=>void;close:()=>void}){
   const {tx}=useLanguage()
   const [values,set]=useState(defaults??{})
@@ -86,33 +91,45 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
   const [reading,setReading]=useState(false)
   const uid=useId()
   const fields=formFields(action,store,scope,values)
-  const setValue=(key:string,value:string)=>{set(v=>({...v,[key]:value,...(key==='employer'?{vacancy:''}:key==='record'?{vacancy:'',session:''}:{})}));setError('')}
+  const setValue=(key:string,value:string)=>{
+    set(current=>{
+      const next={...current,[key]:value}
+      if(key==='employer'||key==='record')delete next.vacancy
+      if(key==='record'){delete next.session;delete next.module;if(action.title!=='Update candidate readiness'){delete next.centre;delete next.batch;delete next.date}}
+      if(key==='centre')next.batch=''
+      if(key==='batch'&&action.title==='Update candidate readiness')next.record=''
+      if(key==='mode'){delete next.session;delete next.module}
+      return next
+    })
+    setError('')
+  }
   const submit=(e:FormEvent)=>{
     e.preventDefault()
     if(reading||saving)return
     const cleaned=Object.fromEntries(fields.map(f=>[f.key,(values[f.key]??f.value??'').trim()]))
     if(fields.some(f=>!f.optional&&!cleaned[f.key])){setError('Complete all required fields.');return}
-    void run(()=>{
+    void run(async()=>{
       const target=action.target
       if(target&&!fields.find(f=>f.key==='record')?.options?.some(option=>typeof option==='string'?option===cleaned.record:option.value===cleaned.record)){
         throw new Error('Choose an available record before saving.')
       }
-      save(action.apply(store,cleaned))
+      const allocating=action.title==='Register candidate'||action.title==='Enroll candidate'
+      save(allocating?await commitRegistration(store,cleaned,action.apply):action.apply(store,cleaned))
     })
   }
   return <form onSubmit={submit} className="action-form" aria-busy={saving}><fieldset className="action-fields" disabled={saving}><p className="form-intro">{tx('Use fictional information only. Required fields are marked with an asterisk.')}</p>{fields.map(f=>{
     const fieldId=uid+f.key, value=values[f.key]??f.value??''
     const props={id:fieldId,name:f.key,required:!f.optional,value,onChange:(e:{target:{value:string}})=>setValue(f.key,e.target.value)}
     const yesNo=f.options?.length===2&&f.options.every(x=>typeof x==='string'&&['Yes','No'].includes(x))
-    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props}><option value="">{tx(f.options.length?'Select an option':'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;return <option value={opt.value} key={opt.value}>{tx(opt.label)}</option>})}</select>
+    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props}><option value="">{tx(f.options.length?'Select an option':f.placeholder??'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;return <option value={opt.value} key={opt.value}>{tx(opt.label)}</option>})}</select>
       :f.type==='textarea'?<textarea {...props} rows={3}/>
       :f.type==='resume'?<input id={fieldId} name={f.key} type="file" accept=".pdf,.txt,application/pdf,text/plain" required onChange={e=>setValue(f.key,e.target.files?.[0]?.name??'')}/>
       :f.type==='file'?<input id={fieldId} name={f.key} type="file" accept=".csv,text/csv" required onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setReading(true);try{if(file.size>250000)throw Error('Choose a CSV smaller than 250 KB.');setValue(f.key,await file.text())}catch(err){setValue(f.key,'');setError(err instanceof Error?err.message:'Unable to read file.')}finally{setReading(false)}}}/>
-      :<input {...props} type={f.type||'text'} min={f.min} max={f.max}/>
+      :<input {...props} readOnly={f.readOnly} placeholder={f.placeholder?tx(f.placeholder):undefined} type={f.type||'text'} min={f.min} max={f.max}/>
     return <div className="form-field" key={f.key}>{f.section&&<h3 className="form-section-title">{tx(f.section)}</h3>}<label htmlFor={fieldId}>{tx(f.label)}{!f.optional?' *':''}</label>
       {control}
     </div>
-  })}</fieldset>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<div className="form-footer"><button type="button" className="button secondary" onClick={close} disabled={saving}>{tx('Cancel')}</button><button className="button primary" disabled={reading||saving}>{tx(saving?'Saving…':reading?'Reading file…':'Save update')}</button></div></form>
+  })}</fieldset>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<FormFooter close={close} saving={saving} reading={reading} label={action.saveLabel}/></form>
 }
 export function Panel({title,children,extra,className=''}:{title:string;description?:string;children:ReactNode;extra?:ReactNode;className?:string;commentPage?:string}){
   const {tx}=useLanguage()

@@ -9,7 +9,7 @@ export function useSave(){
   },[])
   const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
-  const run=async (commit:()=>void)=>{
+  const run=async (commit:()=>void|Promise<void>)=>{
     if(pending.current)return
     pending.current=true
     setError('')
@@ -17,7 +17,7 @@ export function useSave(){
     try{
       // Let the browser render the busy state before the in-memory write.
       await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
-      if(mounted.current)commit()
+      if(mounted.current)await commit()
     }catch(err){
       setError(err instanceof Error?err.message:'The update could not be saved. Try again.')
     }finally{

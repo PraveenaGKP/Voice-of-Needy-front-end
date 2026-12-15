@@ -1,3 +1,5 @@
+import {migrateRegistrationIds} from './registration.ts'
+import {migrateAttendance} from './training.ts'
 export const AS_OF = '2026-11-23'
 export const CENTRES = ['Bengaluru North', 'Hesaraghatta', 'Mysuru', 'Hubballi']
 export const DISTRICTS = ['Bengaluru Urban', 'Bengaluru Rural', 'Mysuru', 'Dharwad', 'Mandya', 'Tumakuru']
@@ -28,16 +30,19 @@ export type Assessment = {id: string; phase: Phase; date: string; scores: Record
 export type Vacancy = {id: string; role: string; location: string; seats: number; closes: string; access: string; considered: string; open: boolean}
 export type Employer = {id: string; name: string; location: string; active: boolean; quality: Quality; vacancies: Vacancy[]; engagements: Event[]; events: Event[]; next: string}
 export type Session = {id: string; day:number; date: string; module: string; topic:string; activity:string; computer:string; status: 'Planned' | 'Completed' | 'Rescheduled' | 'Cancelled'; note?:string}
-export type Batch = {id: string; centre: string; project: string; start: string; end: string; seats: number; sessions: Session[]; events: Event[]}
+export type AttendanceMark = {status:'P'|'A'|'D';reason?:string;other?:string;inherited?:boolean;reentry?:boolean}
+export type AttendanceSheet = {day:number|null;date:string;marks:Record<string,AttendanceMark>}
+export type TrainingMovement = {date:string;kind:'dropout'|'reentry';reason?:string}
+export type Batch = {attendanceSheets?:AttendanceSheet[];id: string; centre: string; project: string; start: string; end: string; seats: number; sessions: Session[]; events: Event[]}
 export type PlacementOutcome = 'Interview scheduled'|'Selected'|'Rejected'|'No-show'|'Offer received'|'Placed'
 export type PlacementAttempt = {id:string;candidateKey:string;candidateId:string;batch:string;centre:string;employerId:string;vacancyId:string;role:string;date:string;outcome:PlacementOutcome;income?:number;rejectionReason?:string;nextStep:string}
 export type Preferences = {role:string;location:string;relocation:string;travel:string;access:string}
-export type Registration = {admissionNo:string;date:string;dateOfBirth:string;disabilityPercentage:string;udid:string;aadhaarLast4:string;email:string;address:string;guardianName:string;guardianContact:string;alternateContact:string;emergencyContact:string;medications:string;allergies:string;residenceRequired:string;accommodationNeeds:string;mediaConsent:string;rulesAcknowledged:string;managerApproval:string}
+export type Registration = {registrationId?:string;date:string;dateOfBirth:string;disabilityPercentage:string;udid:string;aadhaarLast4:string;email:string;address:string;guardianName:string;guardianContact:string;alternateContact:string;emergencyContact:string;medications:string;allergies:string;residenceRequired:string;accommodationNeeds:string;mediaConsent:string;rulesAcknowledged:string;managerApproval:string}
 export type Participant = {
   key: string; participantId: string; candidateId: string; batch: string; previousBatches: string[]; centre: string; project: string
   name:string; phone:string; contacted: string; district: string; gender: string; disability: string; education: string; source: string; mobiliser: string; contactOutcome:string; quality: Quality; registration?:Registration
   eligibility: 'Eligible' | 'Ineligible' | 'Pending'; response: 'Interested' | 'Declined' | 'Unreachable' | 'Pending'; outcome: 'Registered' | 'Enrolled' | 'Did not join' | 'Pending'; nonjoin: string; nextContact: string; duplicate: boolean
-  registered:string; enrolled: string; trained: string; dropout: string; dropoutReason: string; reentry: string; attendance: {date: string; present: boolean; sessionId?:string}[]
+  registered:string; enrolled: string; trained: string; dropout: string; dropoutReason: string; reentry: string; trainingMovements?:TrainingMovement[]; attendanceCompletion?:string; attendance: {date:string;present:boolean;sessionId?:string;day?:number}[]
   assessments: Assessment[]; missingAssessment: string; checks: Partial<Record<Check, string>>; ready: string; preferences?: Preferences; match: string; employer: string; vacancy: string; role: string
   interview: string; interviewResult: string; offer: string; joining: string; verified: string; salary?: number; suitability: Partial<Record<typeof SUITABILITY[number], boolean>>
   followups: Partial<Record<Milestone, {id: string; date: string; state: FollowState; note: string; sameEmployer?:string; currentIncome?:number; reasonLeaving?:string; nextStep?:string}>>; nextFollow: string; events: Event[]
@@ -126,7 +131,7 @@ export function seed(): Store {
         }
         p.enrolled=start
         p.registered=day(start,-Math.min(12,2+k%10))
-        p.registration={admissionNo:'ADM-'+seq,date:start,dateOfBirth:'2000-01-01',disabilityPercentage:String(35+(k%45)),udid:'Demo UDID '+seq,aadhaarLast4:String(1000+Number(seq)%9000),email:'',address:'Fictional demonstration address',guardianName:'Demo guardian',guardianContact:'•••• 2001',alternateContact:'',emergencyContact:'Demo contact · •••• 2002',medications:'',allergies:'',residenceRequired:k%3===0?'Yes':'No',accommodationNeeds:k%4===0?'Accessibility review requested':'',mediaConsent:k%5===0?'No':'Yes',rulesAcknowledged:'Yes',managerApproval:'Approved'}
+        p.registration={date:p.registered,dateOfBirth:'2000-01-01',disabilityPercentage:String(35+(k%45)),udid:'Demo UDID '+seq,aadhaarLast4:String(1000+Number(seq)%9000),email:'',address:'Fictional demonstration address',guardianName:'Demo guardian',guardianContact:'•••• 2001',alternateContact:'',emergencyContact:'Demo contact · •••• 2002',medications:'',allergies:'',residenceRequired:k%3===0?'Yes':'No',accommodationNeeds:k%4===0?'Accessibility review requested':'',mediaConsent:k%5===0?'No':'Yes',rulesAcknowledged:'Yes',managerApproval:'Approved'}
         const dropout = rand()<.08
         if (dropout && day(start,10)<=AS_OF) {
           p.dropout=day(start,10+k%12)
@@ -188,5 +193,5 @@ export function seed(): Store {
       }
     }
   }
-  return {people,batches,employers,placementAttempts,threshold:12}
+  return migrateAttendance(migrateRegistrationIds({people,batches,employers,placementAttempts,threshold:12}))
 }

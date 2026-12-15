@@ -85,10 +85,10 @@ test('Registration and enrollment are separate workflow actions',()=>{
   const store={...emptyStore(),people:[candidate],batches:[batch]}
   const action=ACTIONS.Mobilisation.find(action=>action.title==='Register candidate')
   assert.ok(action)
-  const updated=action.apply(store,{record:'K-1',admissionNo:'ADM-DEMO',name:'Demo Candidate',dob:'2000-01-01',gender:'Woman',disability:'Locomotor',disabilityPercentage:'40',udid:'DEMO-UDID',aadhaarLast4:'1234',education:'Secondary',phone:'9000000001',email:'',district:'Dharwad',address:'Fictional address',guardianName:'Demo guardian',guardianContact:'9000000002',alternateContact:'',emergencyContact:'Demo contact 9000000003',medications:'',allergies:'',residenceRequired:'No',accommodationNeeds:'',batch:'BT-DEMO',rulesAcknowledged:'Yes',mediaConsent:'No',declaration:'Yes',managerApproval:'Approved',date:'2026-11-10'})
+  const updated=action.apply(store,{record:'K-1',centre:'Hubballi',name:'Demo Candidate',dob:'2000-01-01',gender:'Woman',disability:'Locomotor',disabilityPercentage:'40',udid:'DEMO-UDID',aadhaarLast4:'1234',education:'Secondary',phone:'9000000001',email:'',district:'Dharwad',address:'Fictional address',guardianName:'Demo guardian',guardianContact:'9000000002',alternateContact:'',emergencyContact:'Demo contact 9000000003',medications:'',allergies:'',residenceRequired:'No',accommodationNeeds:'',batch:'BT-DEMO',rulesAcknowledged:'Yes',mediaConsent:'No',declaration:'Yes',managerApproval:'Approved',date:'2026-11-10'})
   assert.equal(updated.people[0].registered,'2026-11-10')
   assert.equal(updated.people[0].enrolled,'')
-  assert.equal(updated.people[0].registration?.admissionNo,'ADM-DEMO')
+  assert.equal(updated.people[0].registration?.registrationId,'2026-HUB-DEMO-001')
   const enroll=ACTIONS.Training.find(action=>action.title==='Enroll candidate')
   assert.ok(enroll)
   const enrolled=enroll.apply(updated,{record:'K-1',batch:'BT-DEMO',date:'2026-11-10',note:''})
@@ -120,7 +120,7 @@ test('Mobilisation supports adding an individual candidate',()=>{
 
 test('Trainer readiness form updates stages, preferences and final sign-off together',()=>{
   const candidate={...newPerson('C-1','2026-09-01'),key:'K-1',trained:'2026-10-15'}
-  const action=ACTIONS['Employment Readiness'].find(action=>action.title==='Update trainer readiness')
+  const action=ACTIONS['Employment Readiness'].find(action=>action.title==='Update candidate readiness')
   assert.ok(action)
   const updated=action.apply({...emptyStore(),people:[candidate]},{record:'K-1',profileStatus:'Complete',documentsStatus:'Complete',resumeStatus:'Complete',interviewStatus:'Complete',role:'Retail Associate',district:'Dharwad',relocation:'With support',travel:'Local travel support',access:'Step-free workplace',readinessDecision:'Mark placement-ready',date:'2026-11-15',note:'Demo update'})
   assert.equal(updated.people[0].ready,'2026-11-15')
