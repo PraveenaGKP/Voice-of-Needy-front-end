@@ -95,7 +95,12 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
     set(current=>{
       const next={...current,[key]:value}
       if(key==='employer'||key==='record')delete next.vacancy
-      if(key==='record'){delete next.session;delete next.module;if(action.title!=='Update candidate readiness'){delete next.centre;delete next.batch;delete next.date}}
+      if(key==='record'){
+        delete next.session
+        if(action.title==='Register candidate'){delete next.centre;delete next.batch;delete next.date}
+        if(action.title==='Enroll candidate')delete next.batch
+        if(action.title==='Mark session / module complete')delete next.module
+      }
       if(key==='centre')next.batch=''
       if(key==='batch'&&action.title==='Update candidate readiness')next.record=''
       if(key==='mode'){delete next.session;delete next.module}
@@ -121,7 +126,7 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
     const fieldId=uid+f.key, value=values[f.key]??f.value??''
     const props={id:fieldId,name:f.key,required:!f.optional,value,onChange:(e:{target:{value:string}})=>setValue(f.key,e.target.value)}
     const yesNo=f.options?.length===2&&f.options.every(x=>typeof x==='string'&&['Yes','No'].includes(x))
-    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props}><option value="">{tx(f.options.length?'Select an option':f.placeholder??'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;return <option value={opt.value} key={opt.value}>{tx(opt.label)}</option>})}</select>
+    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props}><option value="">{tx(f.options.length?'Select an option':f.placeholder??'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;const day=f.key==='session'&&action.title==='Mark session / module complete'?opt.label.match(/^Day (\d+) · (.*)$/):null;return <option value={opt.value} key={opt.value}>{day?tx('Day {day}').replace('{day}',day[1])+' · '+day[2]:tx(opt.label)}</option>})}</select>
       :f.type==='textarea'?<textarea {...props} rows={3}/>
       :f.type==='resume'?<input id={fieldId} name={f.key} type="file" accept=".pdf,.txt,application/pdf,text/plain" required onChange={e=>setValue(f.key,e.target.files?.[0]?.name??'')}/>
       :f.type==='file'?<input id={fieldId} name={f.key} type="file" accept=".csv,text/csv" required onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setReading(true);try{if(file.size>250000)throw Error('Choose a CSV smaller than 250 KB.');setValue(f.key,await file.text())}catch(err){setValue(f.key,'');setError(err instanceof Error?err.message:'Unable to read file.')}finally{setReading(false)}}}/>
