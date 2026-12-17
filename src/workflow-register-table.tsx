@@ -2,6 +2,8 @@ import {useEffect,useState} from 'react'
 import {Table} from './components'
 import type {Column,RecordRow} from './components'
 import {day} from './data'
+import type {Store} from './data'
+import {candidateAliases,candidateNumber} from './registration'
 import {DEMO_USER,indiaDate,indiaTime} from './mobilisation-register'
 import {useLanguage} from './i18n'
 import {entryTypes,pageEntries,workflowPages} from './workflow-register'
@@ -28,7 +30,7 @@ function partText(part:SummaryPart,tx:(text:string)=>string){
   if(typeof part==='string')return tx(part)
   return part.label.includes('{day}')?tx(part.label).replace('{day}',String(part.value)):tx(part.label)+' '+part.value
 }
-export function WorkflowRegisterTable({page,revision,open,canEdit,notify}:{page:WorkflowPage;revision:number;open:(entry:RegisterEntry)=>void;canEdit:boolean;notify:(text:string)=>void}){
+export function WorkflowRegisterTable({page,store,revision,open,canEdit,notify}:{store:Store;page:WorkflowPage;revision:number;open:(entry:RegisterEntry)=>void;canEdit:boolean;notify:(text:string)=>void}){
   const {tx,language}=useLanguage()
   const [period,setPeriod]=useState<Period>('Today')
   const today=indiaDate()
@@ -47,8 +49,12 @@ export function WorkflowRegisterTable({page,revision,open,canEdit,notify}:{page:
   const loading=result.key!==key
   const rows:RecordRow[]=loading?[]:result.rows.filter(entry=>!type||entry.type===type).map(entry=>{
     const action=()=>open(entry)
-    return {id:entry.id,status:entry.type,values:{
-      date:indiaTime(entry.at,language),type:tx(entry.type),name:[tx(entry.name),entry.publicId].filter(Boolean).join(' · '),
+    const key=entry.record.kind==='enrollment'||entry.record.kind==='readiness'?entry.record.id
+      :entry.record.kind==='placement'?store.placementAttempts.find(attempt=>attempt.id===entry.record.id)?.candidateKey
+      :entry.record.kind==='followup'?entry.record.id.split('|')[0]:undefined
+    const person=key?store.people.find(candidate=>candidate.key===key):undefined
+    return {id:entry.id,status:entry.type,searchValues:person?candidateAliases(person):undefined,values:{
+      date:indiaTime(entry.at,language),type:tx(entry.type),name:[tx(entry.name),person?candidateNumber(person):entry.publicId].filter(Boolean).join(' · '),
       details:entry.details.map(part=>partText(part,tx)).join(', '),entered:tx(entry.by),
       edited:entry.edited?tx(entry.edited.by)+' · '+indiaTime(entry.edited.at,language):tx('Not recorded'),
     },sortValues:{date:entry.at,edited:entry.edited?.at??''},open:action,edit:canEdit?action:undefined}

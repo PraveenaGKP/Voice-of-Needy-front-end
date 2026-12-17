@@ -1,7 +1,7 @@
 import {droppedOutAt} from './training.ts'
 import {AS_OF, CHECKS, DOMAINS, MILESTONES, MODULES, current, day, month} from './data'
 import type {Batch, Employer, Participant} from './data'
-import {absence, assessments, attendance, days, happened, improvement, journey, kept, mean, metrics, readinessDue, retention, status, suitability} from './metrics'
+import {absence, assessments, attendance, days, enrolledAt, happened, improvement, journey, kept, mean, metrics, readinessDue, retention, status, suitability} from './metrics'
 import type {Page, Scope} from './metrics'
 
 export type Selection = {label:string; person?:(p:Participant)=>boolean; batch?:(b:Batch)=>boolean; employer?:(e:Employer)=>boolean}
@@ -15,7 +15,7 @@ export function group<T>(records:T[], category:(record:T)=>string, select:(label
 }
 export function analytics(page:Page,s:Scope,assessmentType:'Baseline'|'Endline'='Endline'):ChartSpec[] {
   const {people:p,batches:b,employers:e,at}=s
-  const en=p.filter(x=>happened(x.enrolled,at)), tr=en.filter(x=>happened(x.trained,at)), ready=tr.filter(x=>happened(x.ready,at))
+  const en=p.filter(x=>enrolledAt(x,at)), tr=en.filter(x=>happened(x.trained,at)), ready=tr.filter(x=>happened(x.ready,at))
   const joined=p.filter(x=>happened(x.joining,at)), placement=p.filter(x=>happened(x.verified,at))
   const cand=(label:string,person:(p:Participant)=>boolean):Selection=>({label,person})
   const employer=(label:string,fn:(e:Employer)=>boolean):Selection=>({label,employer:fn,person:p=>e.some(e=>e.id===p.employer&&fn(e))})
@@ -114,8 +114,8 @@ export function tasks(s:Scope) {
   const {people:p,batches:b,at}=s
   return [
     {name:'Candidates awaiting follow-up',label:'Outreach follow-ups',page:'Mobilisation',records:p.filter(x=>x.outcome==='Pending'&&happened(x.nextContact,at)),tone:'amber'},
-    {name:'Batches with unfilled seats',label:'Batches with unfilled seats',page:'Training',batchRecords:b.filter(b=>b.end>=at&&p.filter(x=>x.batch===b.id&&happened(x.enrolled,at)).length<b.seats),tone:'indigo'},
-    {name:'Candidates with repeated absence',label:'Repeated absence',page:'Training',records:p.filter(x=>happened(x.enrolled,at)&&!happened(x.trained,at)&&absence(x,at)),tone:'amber'},
+    {name:'Batches with unfilled seats',label:'Batches with unfilled seats',page:'Training',batchRecords:b.filter(b=>b.end>=at&&p.filter(x=>x.batch===b.id&&enrolledAt(x,at)).length<b.seats),tone:'indigo'},
+    {name:'Candidates with repeated absence',label:'Repeated absence',page:'Training',records:p.filter(x=>enrolledAt(x,at)&&!happened(x.trained,at)&&absence(x,at)),tone:'amber'},
     {name:'Missing assessments',label:'Missing assessments',page:'Assessment',records:p.filter(x=>happened(x.trained,at)&&!assessments(x,'Endline',at).length),tone:'brick'},
     {name:'Candidates waiting for job matching',label:'Waiting for job matching',page:'Employment Readiness',records:p.filter(x=>happened(x.ready,at)&&!happened(x.match,at)),tone:'indigo'},
     {name:'Placements needing verification',label:'Unverified placements',page:'Placement & Retention',records:p.filter(x=>happened(x.joining,at)&&!happened(x.verified,at)),tone:'amber'},
@@ -133,7 +133,7 @@ export function dataQuality(s:Scope){
   ] satisfies [string,Participant[]][]
 }
 export function batchSummary(batch:Batch,s:Scope) {
-  const rows=s.people.filter(x=>x.batch===batch.id&&happened(x.enrolled,s.at))
+  const rows=s.people.filter(x=>x.batch===batch.id&&enrolledAt(x,s.at))
   const completed=rows.filter(x=>happened(x.trained,s.at)&&!droppedOutAt(x,s.at)).length
   const dropped=rows.filter(x=>droppedOutAt(x,s.at)).length
   return {rows,completed,dropped,active:batch.end>=s.at?rows.length-completed-dropped:0,

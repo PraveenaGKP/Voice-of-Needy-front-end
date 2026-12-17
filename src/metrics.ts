@@ -1,3 +1,4 @@
+import {hasEnrollment} from './registration.ts'
 import {droppedOutAt} from './training.ts'
 import {AS_OF, CHECKS, MILESTONES, SUITABILITY, day, month, current} from './data.ts'
 import type {Batch, Employer, Milestone, Participant, Phase, Store} from './data.ts'
@@ -12,6 +13,7 @@ export function fiscal(date: string) {
   return y+'–'+String(y+1).slice(-2)
 }
 export const happened = (date: string, at: string) => Boolean(date && date<=at)
+export const enrolledAt=(person:Participant,at:string)=>hasEnrollment(person)&&happened(person.enrolled,at)
 export const mean = (values: number[]) => values.length ? values.reduce((sum,x)=>sum+x,0)/values.length : null
 export const days = (start: string, end: string) => Math.round((Date.parse(end)-Date.parse(start))/86400000)
 export function assessments(p:Participant, phase:Phase, at:string) {return p.assessments.filter(a=>a.phase===phase && happened(a.date,at))}
@@ -42,8 +44,8 @@ export function status(p:Participant, at=AS_OF) {
   if(happened(p.trained,at) && assessments(p,'Endline',at).length) return 'Assessed'
   if(droppedOutAt(p,at)) return 'Dropped out'
   if(p.attendanceCompletion&&happened(p.attendanceCompletion,at)) return 'Training completed'
-  if(happened(p.enrolled,at) && p.attendance.some(a=>happened(a.date,at))) return 'Training'
-  if(happened(p.enrolled,at)) return 'Enrolled'
+  if(enrolledAt(p,at) && p.attendance.some(a=>happened(a.date,at))) return 'Training'
+  if(enrolledAt(p,at)) return 'Enrolled'
   if(happened(p.registered,at)) return 'Registered'
   return 'Mobilised'
 }
@@ -54,7 +56,7 @@ export function scoped(store:Store, f:Filters, at=AS_OF):Scope {
   const limit = [f.end||at,yearEnd,at].sort()[0]
   const cohort = (date:string) => date<=limit && (!f.start || date>=f.start) && (!f.fy || fiscal(date)===f.fy)
   const people = unique(store.people.filter(p=>cohort(p.contacted) &&
-    (!f.centre || p.centre===f.centre) && (!f.batch || p.batch===f.batch) && (!f.project || p.project===f.project) &&
+    (!(f.centre||f.batch)||enrolledAt(p,limit)) && (!f.centre || p.centre===f.centre) && (!f.batch || p.batch===f.batch) && (!f.project || p.project===f.project) &&
     (!f.mobiliser || p.mobiliser===f.mobiliser) && (!f.gender || p.gender===f.gender) && (!f.district || p.district===f.district) && (!f.disability || p.disability===f.disability) &&
     (!f.source || p.source===f.source) && (!f.status || status(p,limit)===f.status) && (!f.education || p.education===f.education)))
   const demographic = Boolean(f.mobiliser || f.gender || f.district || f.disability || f.source || f.status || f.education)
@@ -69,7 +71,7 @@ type Pred = (p:Participant)=>boolean
 export function metrics(page:Page,s:Scope):Metric[] {
   const {people,batches,employers,at,threshold}=s
   const all:Pred=()=>true
-  const en:Pred=p=>happened(p.enrolled,at)
+  const en:Pred=p=>enrolledAt(p,at)
   const tr:Pred=p=>happened(p.trained,at)
   const end:Pred=p=>tr(p) && assessments(p,'Endline',at).length>0
   const ready:Pred=p=>happened(p.ready,at)
@@ -127,7 +129,7 @@ export function metrics(page:Page,s:Scope):Metric[] {
 }
 export const STAGES = ['Mobilised','Registered','Enrolled','Training','Assessed','Employment-ready','Placed','Post-placement follow-up']
 export function journey(p:Participant,at:string) {
-  return [true,happened(p.registered,at),happened(p.enrolled,at),happened(p.trained,at),happened(p.trained,at)&&assessments(p,'Endline',at).length>0,happened(p.ready,at),happened(p.verified,at),MILESTONES.some(n=>retention(p,n,at)!=='Not yet due')]
+  return [true,happened(p.registered,at),enrolledAt(p,at),happened(p.trained,at),happened(p.trained,at)&&assessments(p,'Endline',at).length>0,happened(p.ready,at),happened(p.verified,at),MILESTONES.some(n=>retention(p,n,at)!=='Not yet due')]
 }
 export function comparison(store:Store,f:Filters){
   if(f.start || f.end || f.fy) {

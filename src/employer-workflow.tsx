@@ -1,3 +1,4 @@
+import {candidateNumber,hasEnrollment} from './registration'
 import {useState} from 'react'
 import type {ReactNode} from 'react'
 import {ACTIONS} from './actions'
@@ -242,7 +243,7 @@ export function EmployerEditForm({store,scope,employer,close,save}:{store:Store;
       const change=(patch:Partial<Mapping>)=>set('mapping',{...value,...patch})
       const vacancies=(draft.vacancies??employer.vacancies).filter(item=>current({...item,seats:Number(item.seats)}))
       return <>
-        <EditorField label="Candidate" options={store.people.filter(person=>person.ready&&!person.joining).map(person=>({value:person.key,label:person.name+' · '+person.candidateId}))} value={value.record} change={record=>change({record})}/>
+        <EditorField label="Candidate" options={store.people.filter(person=>hasEnrollment(person)&&person.ready&&!person.joining).map(person=>({value:person.key,label:person.name+' · '+candidateNumber(person)}))} value={value.record} change={record=>change({record})}/>
         <EditorField label="Current vacancy" options={vacancies.map(item=>({value:item.id,label:item.role+' · '+item.location}))} value={value.vacancy} change={vacancy=>change({vacancy})}/>
         <EditorField label="Date" type="date" value={value.date} change={date=>change({date})}/>
         <EditorField label="Skills, preference, location and access reviewed" options={['Confirmed suitable']} value={value.fit} change={fit=>change({fit})}/>

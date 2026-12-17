@@ -1,4 +1,4 @@
-import {nextRegistrationId,previewRegistrationId} from './registration.ts'
+import {candidateAliases,candidateNumber,hasEnrollment,mobilisationId,nextCandidateId,nextRegistrationId,waitingForEnrollment} from './registration.ts'
 import {localToday} from './training.ts'
 import {AS_OF, CENTRES, CHECKS, CONTACT_OUTCOMES, DISABILITIES, DISTRICTS, DOMAINS, DROPOUT, EDUCATION, FOLLOW_STATES, GENDERS, JOBS, MILESTONES, MOBILISERS, MODULES, NONJOIN, PROJECTS, SOURCES, SUITABILITY, current, day, event, id, month, newPerson, sessionsForBatch} from './data.ts'
 import type {Batch, Check, Employer, Milestone, Participant, Phase, PlacementAttempt, PlacementOutcome, Session, Store} from './data.ts'
@@ -15,9 +15,13 @@ const date=(key='date',label='Date',value=AS_OF,optional=false):FormField=>({key
 const number=(key:string,label:string,min:number,max:number,value?:string):FormField=>({key,label,type:'number',min,max,value})
 const note=(label='Notes',optional=true):FormField=>({key:'note',label,type:'textarea',optional})
 const batchOptions=(s:Store,centre?:string)=>s.batches.filter(batch=>!centre||batch.centre===centre).reverse().map(b=>({value:b.id,label:b.id+' · '+b.centre}))
-const peopleOptions=(s:Scope)=>s.people.slice().reverse().map(p=>({value:p.key,label:(p.name||'Demo candidate')+' · '+p.candidateId}))
+const peopleOptions=(s:Scope,number=(p:Participant)=>candidateNumber(p)||p.registration?.registrationId||mobilisationId(p))=>s.people.slice().reverse().map(p=>({value:p.key,label:[p.name||'Demo candidate',number(p)].filter(Boolean).join(' · ')}))
+const mobilisedPerson=(number:string,date:string)=>({...newPerson('',date),mobilisationId:number})
+export const hasPlacement=(s:Store,p:Participant)=>s.placementAttempts.some(attempt=>attempt.candidateKey===p.key)
+export function followupStart(s:Store,p:Participant){
+  return p.joining||s.placementAttempts.filter(attempt=>attempt.candidateKey===p.key).map(attempt=>attempt.date).sort().at(-1)||''
+}
 const employerOptions=(s:Scope)=>s.employers.map(e=>({value:e.id,label:e.name}))
-const batchField=(s:Store)=>selection('batch','Batch',batchOptions(s))
 const fail=(message:string):never=>{throw new Error(message)}
 const mutatePerson=(s:Store,v:Fields,f:(p:Participant)=>Participant):Store=>({...s,people:s.people.map(p=>p.key===v.record?f(p):p)})
 const mutateBatch=(s:Store,v:Fields,f:(b:Batch)=>Batch):Store=>({...s,batches:s.batches.map(b=>b.id===v.record?f(b):b)})
@@ -42,6 +46,7 @@ const map=person('Map candidate to vacancy',(s,_scope,v)=>[
   selection('vacancy','Current vacancy',s.employers.find(e=>e.id===v.employer)?.vacancies.filter(x=>current(x)).map(x=>({value:x.id,label:x.role+' · '+x.location}))??[]),
   date(),selection('fit','Skills, preference, location and access reviewed',['Confirmed suitable']),note('Matching rationale',false)
 ],(p,v,s)=>{
+  if(!hasEnrollment(p))fail('Enroll the candidate before recording this update.')
   if(!happened(p.ready,v.date)||!readiness(p,v.date))fail('Complete and sign off the readiness checklist before mapping.')
   if(p.joining)fail('Record an employment follow-up for a candidate who has already joined.')
   const vacancy=s.employers.find(e=>e.id===v.employer&&e.active)?.vacancies.find(x=>x.id===v.vacancy&&current(x))
@@ -50,14 +55,17 @@ const map=person('Map candidate to vacancy',(s,_scope,v)=>[
   return {employer:v.employer,vacancy:v.vacancy,role:vacancy.role,match:v.date}
 })
 const schedule=person('Schedule outreach follow-up',fieldList(date('next','Next follow-up',day(AS_OF,3)),note()),(_p,v)=>({nextContact:v.next}))
-const assign=person('Enroll candidate',(s,_scope,v)=>[{...batchField(s),value:s.people.find(p=>p.key===v.record)?.batch},date('date','Enrollment date'),note('Enrollment note')],(p,v,s)=>{
-  const b=s.batches.find(b=>b.id===v.batch)
-  if(!b)return fail('Choose an approved batch.')
-  if(!p.registered&&!p.registration)return fail('Register the candidate before enrollment.')
-  if(p.enrolled&&!p.trained&&!p.dropout&&p.batch!==b.id)return fail('A candidate cannot be enrolled in two active batches.')
-  requireDate(v.date,p.registered||p.registration?.date||p.contacted,'Enrollment date')
-  const registration=p.registration&&!p.registration.registrationId?{...p.registration,registrationId:v.savedRegistrationId||nextRegistrationId(s.people,b,p.registered||p.registration.date,JSON.parse(v.reservedRegistrationIds||'[]'))}:p.registration
-  return {registration,centre:b.centre,project:b.project,batch:b.id,previousBatches:p.batch&&p.batch!==b.id?[...new Set([...p.previousBatches,p.batch])]:p.previousBatches,outcome:'Enrolled',enrolled:v.date,eligibility:'Eligible',nonjoin:''}
+const assign=person('Enroll candidate',(s,_scope,v)=>[
+  selection('centre','Centre',CENTRES),
+  {...selection('batch','Batch',v.centre?batchOptions(s,v.centre):[]),placeholder:v.centre?'No eligible options':'Select a centre first'},
+  date('date','Enrollment date'),note('Enrollment note'),
+],(p,v,s)=>{
+  if(!p.registered||!p.registration?.registrationId)fail('Register the candidate before enrollment.')
+  if(!waitingForEnrollment(p))fail('This candidate has already been allotted or enrolled.')
+  const b=s.batches.find(b=>b.id===v.batch&&b.centre===v.centre)??fail('Choose a batch in the selected centre.')
+  if(!isDate(v.date))fail('Choose a valid enrolment date.')
+  requireDate(v.date,p.registered,'Enrollment date')
+  return {candidateId:nextCandidateId(s.people,b,v.date),centre:b.centre,project:b.project,batch:b.id,outcome:'Enrolled',enrolled:v.date,eligibility:'Eligible',nonjoin:''}
 })
 function parseCsv(text:string) {
   const rows:string[][]=[]; let row:string[]=[];let cell='';let quoted=false
@@ -83,13 +91,14 @@ function importRows(text:string,...headers:readonly string[][]){
 const isDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s&&s<=AS_OF
 const outreachHeader=['candidate_name','phone','assigned_date','education']
 const previousOutreachHeader=['candidate_id',...outreachHeader]
-export const MOBILISATION_CSV_HEADER=[...previousOutreachHeader,'registration_id']
+const legacyOutreachHeader=[...previousOutreachHeader,'registration_id']
+export const MOBILISATION_CSV_HEADER=['mobilisation_id',...outreachHeader]
 const candidateIdKey=(value:string)=>value.trim().toUpperCase()
 const assessmentHeader=['candidate_id','phase','date',...DOMAINS.map(x=>x.toLowerCase().replaceAll(' ','_'))]
 const csv=(header:string[]):FormField=>({key:'csv',label:'Fictional CSV · '+header.join(', '),type:'file'})
 const phases=['Baseline','Endline'] as const
 function withAssessment(p:Participant,phase:Phase,date:string,scores:Record<string,number>):Participant{
-  if(!p.enrolled || (phase==='Endline'&&!p.trained))fail('Confirm enrolment before assessment and training completion before endline.')
+  if(!hasEnrollment(p) || (phase==='Endline'&&!p.trained))fail('Confirm enrolment before assessment and training completion before endline.')
   requireDate(date,phase==='Endline'?p.trained:p.enrolled,'Assessment date')
   const prior=p.assessments.find(a=>a.phase===phase&&(phase!=='Weekly'||a.date===date))
   return {...p,assessments:[...p.assessments.filter(a=>a.id!==prior?.id),{id:prior?.id||id('AS'),phase,date,scores}].sort((a,b)=>a.date.localeCompare(b.date)),missingAssessment:phase==='Endline'?'':p.missingAssessment}
@@ -97,19 +106,9 @@ function withAssessment(p:Participant,phase:Phase,date:string,scores:Record<stri
 const registerCandidate=person('Register candidate',(s,_scope,v)=>{
   const candidate=s.people.find(p=>p.key===v.record)
   const section=(name:string,field:FormField):FormField=>({...field,section:name})
-  const candidateBatch=s.batches.find(batch=>batch.id===candidate?.batch)
-  const centre=v.centre??(candidate?.centre||candidateBatch?.centre||'')
-  const batch=s.batches.find(batch=>batch.centre===centre&&batch.id===(v.batch??candidate?.batch))
-  const registrationDate=v.date??candidate?.registered??AS_OF
-  const providedDate=registrationDate||AS_OF
-  let preview=candidate?.registration?.registrationId
-  if(!preview&&batch&&/^\d{4}-\d{2}-\d{2}$/.test(providedDate)){
-    try{preview=previewRegistrationId(s.people,batch,providedDate,candidate?.key??'')}catch{preview=''}
-  }
+  const providedDate=v.date||candidate?.registered||AS_OF
   const fields:FormField[]=[
-    {...selection('centre','Centre',CENTRES),value:centre},
-    {...selection('batch','Batch ID',centre?batchOptions(s,centre):[]),value:batch?.id,placeholder:centre?'No eligible options':'Select a centre first'},
-    {...entry('registrationId','Registration ID',true,preview),readOnly:true,placeholder:'Batch pending'},
+    {...entry('registrationId','Registration ID',true,candidate?.registration?.registrationId),readOnly:true,placeholder:'Assigned on save'},
     {...date('date','Registration date'),value:providedDate},
     entry('name','Full name',false,candidate?.name),date('dob','Date of birth'),selection('gender','Gender',GENDERS),selection('disability','Type of disability',DISABILITIES),number('disabilityPercentage','Disability percentage',0,100),entry('udid','UDID number',true),entry('aadhaarLast4','Aadhaar last 4 digits',true),selection('education','Education',EDUCATION),
     section('Contact and guardian',entry('phone','Contact number',false,candidate?.phone)),entry('email','Email address',true),selection('district','District',DISTRICTS),entry('address','Permanent address'),entry('guardianName','Guardian / parent name'),entry('guardianContact','Guardian contact number'),entry('alternateContact','Alternate guardian number',true),entry('emergencyContact','Emergency contact person and number'),
@@ -120,14 +119,14 @@ const registerCandidate=person('Register candidate',(s,_scope,v)=>{
   const previous=registration?{...registration,dob:registration.dateOfBirth,declaration:'Yes',gender:candidate?.gender,disability:candidate?.disability,education:candidate?.education,district:candidate?.district}:undefined
   return fields.map(field=>field.value!==undefined||!previous?field:{...field,value:previous[field.key as keyof typeof previous]})
 },(p,v,s)=>{
-  const batch=s.batches.find(batch=>batch.id===v.batch&&batch.centre===v.centre)??fail('Choose a batch in the selected centre.')
   if(!p.registered&&!p.checks['Documents verified'])fail('Verify candidate documents before registration.')
   if(!p.registered&&p.response!=='Interested')fail('Record an interested response before registration.')
   if(v.rulesAcknowledged!=='Yes'||v.declaration!=='Yes')fail('Rules acknowledgement and the information declaration are required.')
   if(!/^\d{4}$/.test(v.aadhaarLast4)&&v.aadhaarLast4)fail('Store only the final four Aadhaar digits in this demonstration.')
+  if(!isDate(v.date)||!v.name?.trim())fail('Choose a valid registration date and name.')
   requireDate(v.date,p.contacted,'Registration date')
-  const registrationId=p.registration?.registrationId||v.savedRegistrationId||nextRegistrationId(s.people,batch,v.date,JSON.parse(v.reservedRegistrationIds||'[]'))
-  return {centre:batch.centre,batch:batch.id,project:batch.project,name:v.name,phone:v.phone,gender:v.gender,disability:v.disability,education:v.education,district:v.district,eligibility:'Eligible',outcome:p.enrolled?p.outcome:'Registered',registered:v.date,participantId:p.participantId||id('P'),registration:{registrationId,date:v.date,dateOfBirth:v.dob,disabilityPercentage:v.disabilityPercentage,udid:v.udid,aadhaarLast4:v.aadhaarLast4,email:v.email,address:v.address,guardianName:v.guardianName,guardianContact:v.guardianContact,alternateContact:v.alternateContact,emergencyContact:v.emergencyContact,medications:v.medications,allergies:v.allergies,residenceRequired:v.residenceRequired,accommodationNeeds:v.accommodationNeeds,mediaConsent:v.mediaConsent,rulesAcknowledged:v.rulesAcknowledged,managerApproval:v.managerApproval}}
+  const registrationId=p.registration?.registrationId||nextRegistrationId(s.people,v.name,v.date)
+  return {...(p.registered?{}:{centre:'',batch:'',project:'',candidateId:'',enrolled:''}),name:v.name,phone:v.phone,gender:v.gender,disability:v.disability,education:v.education,district:v.district,eligibility:'Eligible',outcome:p.enrolled?p.outcome:'Registered',registered:v.date,participantId:p.participantId||id('P'),registration:{registrationId,date:v.date,dateOfBirth:v.dob,disabilityPercentage:v.disabilityPercentage,udid:v.udid,aadhaarLast4:v.aadhaarLast4,email:v.email,address:v.address,guardianName:v.guardianName,guardianContact:v.guardianContact,alternateContact:v.alternateContact,emergencyContact:v.emergencyContact,medications:v.medications,allergies:v.allergies,residenceRequired:v.residenceRequired,accommodationNeeds:v.accommodationNeeds,mediaConsent:v.mediaConsent,rulesAcknowledged:v.rulesAcknowledged,managerApproval:v.managerApproval}}
 })
 const assess=person('Record assessment',fieldList(selection('phase','Assessment phase',phases),date(),...DOMAINS.map(d=>number(d,d,0,100))), (p,v)=>{
   const phase=phases.find(phase=>phase===v.phase)??fail('Choose an assessment phase.')
@@ -159,6 +158,7 @@ const trainerReadiness=person('Update candidate readiness',(s,scope,v)=>{
     date('date','Date',scope.at),note('Trainer observations')
   ]
 },(p,v)=>{
+  if(!hasEnrollment(p))fail('Enroll the candidate before recording this update.')
   if(v.batch&&p.batch!==v.batch)fail('Choose a candidate from the selected batch.')
   if(v.date>localToday()||p.trained&&v.date<p.trained)fail('Choose a readiness date on or after training completion and on or before today.')
   const checks={...p.checks}
@@ -170,39 +170,41 @@ const trainerReadiness=person('Update candidate readiness',(s,scope,v)=>{
   if(v.readinessDecision==='Mark placement-ready'&&!readiness(next,v.date))fail('Complete every readiness stage before marking the candidate placement-ready.')
   return {checks,preferences:next.preferences,ready:v.readinessDecision==='Mark placement-ready'?v.date:(readiness(next,v.date)?p.ready:'')}
 })
-const placementFollow=person('Add Follow-up Record',fieldList(selection('milestone','Follow-up milestone',MILESTONES.map(String)),selection('state','Employment status',FOLLOW_STATES),selection('sameEmployer','With the same employer?',['Yes','No','Not applicable']),number('currentIncome','Current monthly income (₹)',0,1000000,'0'),entry('reasonLeaving','Reason for leaving (if applicable)',true),entry('nextStep','Next step',true),date('date','Follow-up date'),note('Verification evidence')), (p,v)=>{
+const placementFollow=person('Add Follow-up Record',fieldList(selection('milestone','Follow-up milestone',MILESTONES.map(String)),selection('state','Employment status',FOLLOW_STATES),selection('sameEmployer','With the same employer?',['Yes','No','Not applicable']),number('currentIncome','Current monthly income (₹)',0,1000000,'0'),entry('reasonLeaving','Reason for leaving (if applicable)',true),entry('nextStep','Next step',true),date('date','Follow-up date'),note('Verification evidence')), (p,v,s)=>{
   const milestone=MILESTONES.find(n=>String(n)===v.milestone)??fail('Choose a retention milestone.')
   const state=FOLLOW_STATES.find(s=>s===v.state)??fail('Choose an employment status.')
-  if(!p.joining)return fail('Record a joining before recording retention.')
-  requireDate(v.date,month(p.joining,milestone),'Follow-up date')
+  if(!hasEnrollment(p)||!hasPlacement(s,p))return fail('Choose an enrolled candidate with a placement record.')
+  const start=followupStart(s,p)
+  requireDate(v.date,month(start,milestone),'Follow-up date')
   if((state==='Same employer'||state==='Different employer')&&!v.note)fail('Enter verification evidence for an employed outcome.')
   if(state==='Exited'&&!v.note)fail('Record the exit reason.')
   const followups={...p.followups,[milestone]:{id:p.followups[milestone]?.id||id('F'),date:v.date,state,note:v.note,sameEmployer:v.sameEmployer,currentIncome:Number(v.currentIncome)||undefined,reasonLeaving:v.reasonLeaving,nextStep:v.nextStep}}
   const next=MILESTONES.find(n=>!followups[n]||['Missing data','Unverified','Unreachable'].includes(followups[n]?.state??''))
-  return {followups,nextFollow:next?month(p.joining,next):''}
+  return {followups,nextFollow:next?month(start,next):''}
 })
 export const ACTIONS:Record<Page,Action[]>={
   Overview:[],
   Mobilisation:[
     {title:'Upload target list',fields:fieldList(selection('mobiliser','Assign all rows to mobiliser',MOBILISERS),csv(MOBILISATION_CSV_HEADER)),apply:(s,v)=>{
-      const existing=new Set(s.people.map(person=>candidateIdKey(person.candidateId)))
+      const existing=new Set(s.people.map(person=>candidateIdKey(mobilisationId(person))))
       const incoming:Participant[]=[]
-      for(const row of importRows(v.csv,MOBILISATION_CSV_HEADER,previousOutreachHeader,outreachHeader)){
+      for(const row of importRows(v.csv,MOBILISATION_CSV_HEADER,previousOutreachHeader,legacyOutreachHeader,outreachHeader)){
         const [candidateId='',name,phone,date,education,registrationId]=row.length===outreachHeader.length?['',...row]:row
         if(registrationId)fail('Registration IDs are assigned by the registration form.')
+        if(candidateId&&/^\d{4}-(?:[A-Z]{3}-\d{4}|(?:BLN|HES|MYS|HUB)-.+-\d{3})$/i.test(candidateId))fail('Import a Mobilisation ID only.')
         const key=candidateIdKey(candidateId)
         if(key&&existing.has(key))continue
         if(!isDate(date)||!name||!/^\+?[0-9 ()-]{8,15}$/.test(phone)||!EDUCATION.includes(education))fail('A row contains an invalid assigned date, phone number, or education category. Use the CSV template.')
         const assignedId=candidateId||id('C')
         existing.add(candidateIdKey(assignedId))
-        incoming.push({...newPerson(assignedId,date),name,phone,source:'Telecalling',education,mobiliser:v.mobiliser,events:[event('Target list uploaded',date,'Assigned to '+v.mobiliser)]})
+        incoming.push({...mobilisedPerson(assignedId,date),name,phone,source:'Telecalling',education,mobiliser:v.mobiliser,events:[event('Target list uploaded',date,'Assigned to '+v.mobiliser)]})
       }
-      if(!incoming.length)fail('All Candidate IDs in this file already exist.')
+      if(!incoming.length)fail('All Mobilisation IDs in this file already exist.')
       return {...s,people:[...s.people,...incoming]}
     }},
     {title:'Add candidate',fields:fieldList(entry('name','Candidate name'),entry('phone','Phone number'),selection('mobiliser','Mobiliser',MOBILISERS),date('date','Assigned date'),selection('education','Education',EDUCATION)),apply:(s,v)=>{
       if(!/^\+?[0-9 ()-]{8,15}$/.test(v.phone))fail('Enter a valid phone number.')
-      const candidate={...newPerson(id('C'),v.date),name:v.name,phone:v.phone,source:'Telecalling',education:v.education,mobiliser:v.mobiliser,events:[event('Candidate added',v.date,'Assigned to '+v.mobiliser)]}
+      const candidate={...mobilisedPerson(id('C'),v.date),name:v.name,phone:v.phone,source:'Telecalling',education:v.education,mobiliser:v.mobiliser,events:[event('Candidate added',v.date,'Assigned to '+v.mobiliser)]}
       return {...s,people:[...s.people,candidate]}
     }},
     person('Record contact response',fieldList(selection('contactOutcome','Candidate response',CONTACT_OUTCOMES),date(),date('next','Next follow-up date',day(AS_OF,3),true),note('Call notes')), (p,v)=>{
@@ -264,7 +266,7 @@ export const ACTIONS:Record<Page,Action[]>={
       const incoming=importRows(v.csv,assessmentHeader)
       const people=[...s.people]
       for(const [candidate,phaseValue,date,...scores] of incoming){
-        const i=people.findIndex(p=>p.candidateId===candidate)
+        const i=people.findIndex(p=>candidateAliases(p).includes(candidate))
         const phase=phases.find(x=>x===phaseValue)
         if(!phase||i<0||!isDate(date)||scores.some(n=>n===''||!Number.isFinite(Number(n))||Number(n)<0||Number(n)>100))return fail('Check candidate IDs, phase, dates, and scores between 0 and 100.')
         people[i]=withAssessment(people[i],phase,date,Object.fromEntries(DOMAINS.map((d,n)=>[d,Number(scores[n])])))
@@ -303,6 +305,7 @@ export const ACTIONS:Record<Page,Action[]>={
       entry('role','Role'),date('date','Appearance date'),selection('placementOutcome','Outcome',['Interview scheduled','Selected','Rejected','No-show','Offer received','Placed']),number('income','Monthly income if placed (₹)',0,1000000,'0'),entry('rejectionReason','Rejection reason if rejected',true),entry('nextStep','Next step')
     ],apply:(s,v)=>{
       const p=s.people.find(x=>x.key===v.record)??fail('Choose a candidate.')
+      if(!hasEnrollment(p))fail('Enroll the candidate before recording this update.')
       const outcome=(['Interview scheduled','Selected','Rejected','No-show','Offer received','Placed'] as PlacementOutcome[]).find(x=>x===v.placementOutcome)??fail('Choose an outcome.')
       if(outcome==='Rejected'&&!v.rejectionReason)fail('Record the rejection reason.')
       if(outcome==='Placed'&&Number(v.income)<=0)fail('Record income for a placed candidate.')
@@ -374,12 +377,26 @@ export function formFields(action:Action,s:Store,scope:Scope,v:Fields) {
     const batchId=v.batch??s.people.find(person=>person.key===v.record)?.batch
     return [
       {...selection('batch','Batch ID',batchOptions({...s,batches:scope.batches})),value:batchId},
-      {...selection('record','Candidate',peopleOptions({...scope,people:scope.people.filter(person=>batchId&&person.batch===batchId)})),placeholder:batchId?'No eligible options':'Select a batch first'},
+      {...selection('record','Candidate',peopleOptions({...scope,people:scope.people.filter(person=>batchId&&person.batch===batchId&&hasEnrollment(person))})),placeholder:batchId?'No eligible options':'Select a batch first'},
       ...action.fields(s,scope,v)
     ]
   }
+  if(action===assign){
+    const people=s.people.filter(waitingForEnrollment)
+    return [
+      {...selection('record','Candidate',peopleOptions({...scope,people},p=>p.registration?.registrationId??'')),placeholder:'No registered candidates waiting for enrolment'},
+      ...action.fields(s,scope,v),
+    ]
+  }
+  const scopedPeople=action===placementFollow?scope.people.filter(p=>hasEnrollment(p)&&hasPlacement(s,p))
+    :action.title==='Add Placement Record'||ACTIONS.Training.includes(action)||ACTIONS['Employment Readiness'].includes(action)||ACTIONS['Placement & Retention'].includes(action)
+      ?scope.people.filter(hasEnrollment):scope.people
+  if(action===registerCandidate){
+    const people=scope.people.filter(person=>!person.registered||person.key===v.record)
+    return [selection('record','Candidate',peopleOptions({...scope,people},mobilisationId)),...action.fields(s,scope,v)]
+  }
   const target=action.target
-  const options=target==='person'?peopleOptions(scope):target==='batch'?batchOptions({...s,batches:scope.batches}):employerOptions(scope)
+  const options=target==='person'?peopleOptions({...scope,people:scopedPeople}):target==='batch'?batchOptions({...s,batches:scope.batches}):employerOptions(scope)
   return [...(target?[selection('record',target==='person'?'Candidate':target==='batch'?'Batch':'Employer',options)]:[]),...action.fields(s,scope,v)]
 }
 export const quickAction=person('Add candidate note',fieldList(date(),note('Follow-up note',false)),()=>({}))

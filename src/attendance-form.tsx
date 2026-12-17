@@ -1,3 +1,4 @@
+import {candidateNumber} from './registration'
 import {useState} from 'react'
 import type {FormEvent} from 'react'
 import type {AttendanceMark,AttendanceSheet,Batch,Store} from './data'
@@ -71,8 +72,8 @@ export function AttendanceForm({store,batches,initialBatch='',initialSheet,close
           const missingReason=mark?.status==='D'&&(!mark.reason?.trim()||mark.reason==='Other'&&!mark.other?.trim())
           const invalid=submitted&&(!mark||missingReason)
           return <div className={'attendance-candidate'+(invalid?' attendance-invalid':'')} key={person.key}>
-            <div><strong>{person.name}</strong><small>{person.candidateId}</small>{submitted&&!mark&&<span role="status">{tx('Attendance not marked')}</span>}</div>
-            <div className="toggle-field" role="group" aria-label={person.name+' · '+person.candidateId}>
+            <div><strong>{person.name}</strong><small>{candidateNumber(person)}</small>{submitted&&!mark&&<span role="status">{tx('Attendance not marked')}</span>}</div>
+            <div className="toggle-field" role="group" aria-label={person.name+' · '+candidateNumber(person)}>
               {statusKeys.map(status=><button key={status} type="button" aria-label={tx(marksByStatus[status])} aria-pressed={mark?.status===status} onClick={()=>markCandidate(person.key,status)}>{mark?.status===status&&<span aria-hidden="true">✓ </span>}{status}</button>)}
             </div>
             {mark?.status==='D'&&(mark.inherited

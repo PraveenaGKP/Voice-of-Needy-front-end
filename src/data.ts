@@ -1,4 +1,4 @@
-import {migrateRegistrationIds} from './registration.ts'
+import {migrateCandidateLifecycle,migrateLegacyRegistrationIds} from './registration.ts'
 import {migrateAttendance} from './training.ts'
 export const AS_OF = '2026-11-23'
 export const CENTRES = ['Bengaluru North', 'Hesaraghatta', 'Mysuru', 'Hubballi']
@@ -39,7 +39,7 @@ export type PlacementAttempt = {id:string;candidateKey:string;candidateId:string
 export type Preferences = {role:string;location:string;relocation:string;travel:string;access:string}
 export type Registration = {registrationId?:string;date:string;dateOfBirth:string;disabilityPercentage:string;udid:string;aadhaarLast4:string;email:string;address:string;guardianName:string;guardianContact:string;alternateContact:string;emergencyContact:string;medications:string;allergies:string;residenceRequired:string;accommodationNeeds:string;mediaConsent:string;rulesAcknowledged:string;managerApproval:string}
 export type Participant = {
-  key: string; participantId: string; candidateId: string; batch: string; previousBatches: string[]; centre: string; project: string
+  key: string; participantId: string; candidateId: string; mobilisationId?:string; previousRegistrationId?:string; batch: string; previousBatches: string[]; centre: string; project: string
   name:string; phone:string; contacted: string; district: string; gender: string; disability: string; education: string; source: string; mobiliser: string; contactOutcome:string; quality: Quality; registration?:Registration
   eligibility: 'Eligible' | 'Ineligible' | 'Pending'; response: 'Interested' | 'Declined' | 'Unreachable' | 'Pending'; outcome: 'Registered' | 'Enrolled' | 'Did not join' | 'Pending'; nonjoin: string; nextContact: string; duplicate: boolean
   registered:string; enrolled: string; trained: string; dropout: string; dropoutReason: string; reentry: string; trainingMovements?:TrainingMovement[]; attendanceCompletion?:string; attendance: {date:string;present:boolean;sessionId?:string;day?:number}[]
@@ -85,7 +85,7 @@ export const sessionsForBatch=(batchId:string,start:string):Session[]=>SYLLABUS_
 export function newPerson(candidateId: string, contacted: string): Participant {
   return {key:id('KEY'),participantId:'',candidateId,name:'',phone:'',batch:'',previousBatches:[],centre:'',project:'',contacted,district:'',gender:'',disability:'',education:'',source:'',mobiliser:'',contactOutcome:'',quality:'Partially verified',eligibility:'Pending',response:'Pending',outcome:'Pending',nonjoin:'',nextContact:'',duplicate:false,registered:'',enrolled:'',trained:'',dropout:'',dropoutReason:'',reentry:'',attendance:[],assessments:[],missingAssessment:'',checks:{},ready:'',match:'',employer:'',vacancy:'',role:'',interview:'',interviewResult:'',offer:'',joining:'',verified:'',suitability:{},followups:{},nextFollow:'',events:[]}
 }
-export function seed(): Store {
+export function seedLegacy(): Store {
   let randomState = 75129
   const rand = () => { randomState = (Math.imul(1664525, randomState) + 1013904223) >>> 0; return randomState / 4294967296 }
   const pick = <T,>(items: readonly T[]) => items[Math.floor(rand()*items.length)]
@@ -193,5 +193,7 @@ export function seed(): Store {
       }
     }
   }
-  return migrateAttendance(migrateRegistrationIds({people,batches,employers,placementAttempts,threshold:12}))
+  return migrateAttendance(migrateLegacyRegistrationIds({people,batches,employers,placementAttempts,threshold:12}))
 }
+
+export function seed():Store {return migrateCandidateLifecycle(seedLegacy()).store}

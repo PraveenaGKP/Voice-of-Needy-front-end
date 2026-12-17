@@ -1,3 +1,4 @@
+import {hasEnrollment} from './registration.ts'
 import type {AttendanceMark,AttendanceSheet,Batch,Participant,Store,TrainingMovement} from './data.ts'
 
 export function localToday(){
@@ -6,7 +7,7 @@ export function localToday(){
 }
 
 const orderedDays=(batch:Batch)=>(batch.attendanceSheets??[]).filter(sheet=>sheet.day!==null).sort((a,b)=>a.day!-b.day!)
-export const rosterFor=(store:Store,batchId:string)=>store.people.filter(person=>person.batch===batchId&&person.enrolled)
+export const rosterFor=(store:Store,batchId:string)=>store.people.filter(person=>person.batch===batchId&&hasEnrollment(person))
 
 function nextMark(previous:AttendanceMark|undefined,mark:AttendanceMark|undefined){
   if(previous)return mark?.status!==undefined&&mark.status!=='D'&&mark.reentry?undefined:previous
@@ -89,7 +90,7 @@ export function migrateAttendance(store:Store){
   const projected=new Map<string,Participant>()
   const batches=store.batches.map(batch=>{
     if(batch.attendanceSheets)return batch
-    const roster=rosterFor(store,batch.id)
+    const roster=store.people.filter(person=>person.batch===batch.id&&person.enrolled)
     const dates=[...new Set(roster.flatMap(person=>[...person.attendance.map(mark=>mark.date),person.dropout,person.reentry].filter(Boolean)))].sort()
     const marksByPerson=roster.map(person=>({person,attendance:new Map(person.attendance.map(mark=>[mark.date,mark]))}))
     const attendanceSheets:AttendanceSheet[]=dates.map((date,index)=>{

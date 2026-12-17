@@ -4,12 +4,13 @@ import {MOBILISATION_CSV_HEADER} from './actions'
 import type {Action,FormField} from './actions'
 import {ActionForm,Table} from './components'
 import type {RecordRow} from './components'
-import {CENTRES,CONTACT_OUTCOMES,DISABILITIES,DISTRICTS,EDUCATION,GENDERS,MOBILISERS,SOURCES,day,fmtDate} from './data'
+import {CONTACT_OUTCOMES,DISABILITIES,DISTRICTS,EDUCATION,GENDERS,MOBILISERS,SOURCES,day,fmtDate} from './data'
 import type {Store} from './data'
 import {useLanguage} from './i18n'
 import type {Scope} from './metrics'
 import {DEMO_USER,indiaDate,indiaTime,importAction,mobilisationAction,previousFollowups,registrationAction} from './mobilisation-register'
 import type {Command,EntryType,RegisterState} from './mobilisation-register'
+import {candidateAliases,candidateNumber,hasEnrollment,mobilisationId} from './registration'
 import {mobilisationRecords} from './records'
 
 export type CandidateEditor={kind:Command['kind'];id?:string;eligible?:string[]}
@@ -17,13 +18,12 @@ type OpenEditor=(editor:CandidateEditor)=>void
 
 const mobilisationEdit:Action={
   title:'Edit mobilisation record',
-  fields:(store,_scope,values)=>{
-    const centre=values.centre
+  fields:()=>{
     const list=(key:string,label:string,options:FormField['options'],optional=false):FormField=>({key,label,options,optional})
     return [
       {key:'name',label:'Candidate name',readOnly:true,section:'Candidate details'},
       {key:'phone',label:'Phone number',readOnly:true,optional:true},
-      {key:'candidateId',label:'Candidate ID',readOnly:true},
+      {key:'mobilisationId',label:'Mobilisation ID',readOnly:true},
       list('mobiliser','Mobiliser',MOBILISERS,true),
       {key:'date',label:'Assigned date',type:'date'},
       list('education','Education',EDUCATION,true),
@@ -31,8 +31,6 @@ const mobilisationEdit:Action={
       list('gender','Gender',GENDERS,true),
       list('disability','Type of disability',DISABILITIES,true),
       list('source','Mobilisation source',SOURCES,true),
-      list('centre','Centre',CENTRES,true),
-      {...list('batch','Batch ID',store.batches.filter(batch=>centre===batch.centre).map(batch=>batch.id),true),placeholder:centre?'No eligible options':'Select a centre first'},
       list('documents','Documents status',['Verified','Pending']),
       list('duplicate','Possible duplicate',['Yes','No']),
       {...list('contactOutcome','Contact response',CONTACT_OUTCOMES,true),section:'Follow-up'},
@@ -52,10 +50,9 @@ export function CandidateRecordForm({editor,store,scope,register,readOnly,close,
   const outreach=changes?.outreach??person
   const editingOutreach=action===mobilisationEdit&&person&&outreach
   const defaults:Record<string,string>|undefined=editingOutreach?{
-    name:outreach.name,phone:outreach.phone,candidateId:person.candidateId,mobiliser:outreach.mobiliser,
+    name:outreach.name,phone:outreach.phone,mobilisationId:mobilisationId(person),mobiliser:outreach.mobiliser,
     date:outreach.contacted,education:outreach.education,district:outreach.district,gender:outreach.gender,
-    disability:outreach.disability,source:outreach.source,centre:outreach.centre,
-    batch:store.batches.some(batch=>batch.id===outreach.batch&&batch.centre===outreach.centre)?outreach.batch:'',
+    disability:outreach.disability,source:outreach.source,
     documents:person.checks['Documents verified']?'Verified':'Pending',duplicate:outreach.duplicate?'Yes':'No',
   }:person?{record:person.key,...(person.registration?{dob:person.registration.dateOfBirth}:{})}:undefined
   const options=person?[person]:scope.people.filter(p=>editor.eligible?.includes(p.key))
@@ -81,24 +78,30 @@ export function MobilisationTables({scope,store,register,open,notify,canEdit,sto
   const [month,setMonth]=useState('')
   const [search,setSearch]=useState('')
   const months=[...new Set(scope.people.map(p=>p.contacted.slice(0,7)))].sort().reverse()
-  const matches=(p:Scope['people'][number])=>(!mobiliser||p.mobiliser===mobiliser)&&(!month||p.contacted.startsWith(month))&&(!search.trim()||(p.name+' '+p.candidateId).toLowerCase().includes(search.trim().toLowerCase()))
-  const mobilised=scope.people.filter(p=>!p.registered||Boolean(register[p.key]?.registration?.entered)).map(p=>({...p,...register[p.key]?.outreach})).filter(matches)
+  const matches=(p:Scope['people'][number])=>(!mobiliser||p.mobiliser===mobiliser)&&(!month||p.contacted.startsWith(month))&&(!search.trim()||candidateAliases(p).some(value=>value.toLowerCase().includes(search.trim().toLowerCase())))
+  const mobilised=scope.people.filter(p=>!p.registered||Boolean(register[p.key]?.registration?.entered)).map(p=>({...p,name:register[p.key]?.outreach?.name??p.name,phone:register[p.key]?.outreach?.phone??p.phone})).filter(matches)
   const registeredPeople=scope.people.filter(p=>Boolean(p.registered)).filter(matches)
   const list=(registered:boolean)=>{
     const candidates=registered?registeredPeople:mobilised
     const targetKind=registered?'edit-registration':'edit-mobilisation'
     const table=mobilisationRecords(candidates,scope,store,detail=>open({kind:targetKind,id:detail.id}))
-    const dates=new Map(candidates.map(p=>[p.key,p.registered]))
+    const indexed=new Map(candidates.map(p=>[p.key,p]))
     return {
-      columns:registered?[...table.columns,{key:'registeredDate',label:'Registration date'}]:table.columns.filter(c=>!['registrationId','registration'].includes(c.key)),
-      rows:table.rows.map(row=>({...row,values:registered?{...row.values,registeredDate:dates.get(row.id)??''}:row.values,
-        edit:canEdit?row.open:undefined})),
+      columns:registered?[...table.columns.flatMap(c=>c.key==='registrationId'?[c,{key:'candidateId',label:'Candidate ID'}]:[c]),{key:'registeredDate',label:'Registration date'}]
+        :table.columns.filter(c=>!['registrationId','registration','centre','batch'].includes(c.key)),
+      rows:table.rows.map(row=>{
+        const person=indexed.get(row.id)!
+        const waiting=tx('Not enrolled yet')
+        const values=registered?{...row.values,candidateId:candidateNumber(person)||waiting,registeredDate:person.registered,
+          ...(!hasEnrollment(person)?{centre:waiting,batch:waiting}:{})}:row.values
+        return {...row,values,edit:canEdit?row.open:undefined}
+      }),
     }
   }
   const mobilisation=list(false)
   const registered=list(true)
   const download=()=>{
-    const csv=MOBILISATION_CSV_HEADER.join(',')+'\r\nDEMO-001,Demo Candidate,9000000000,2026-11-01,Secondary,'
+    const csv=MOBILISATION_CSV_HEADER.join(',')+'\r\nDEMO-001,Demo Candidate,9000000000,2026-11-01,Secondary'
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
     const link=document.createElement('a');link.href=url;link.download='vnf-monthly-mobilisation-template.csv';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
@@ -137,8 +140,8 @@ function CandidateRegister({store,register,open,canEdit,notify}:{store:Store;reg
       const date=entered?indiaDate(new Date(entered.at)):''
       if(type&&entryType!==type||period!=='All'&&(!date||date<first||date>today))return []
       const edit=()=>open({kind:entryType==='Mobilisation'?'edit-mobilisation':'edit-registration',id:person.key})
-      return [{id:person.key+'-'+entryType,status:entryType,values:{
-        date:entered?indiaTime(entered.at,language):tx('Not recorded'),type:tx(entryType),name:entryType==='Mobilisation'?(candidate?.outreach?.name??person.name):person.name,id:person.candidateId,
+      return [{id:person.key+'-'+entryType,status:entryType,searchValues:candidateAliases(person),values:{
+        date:entered?indiaTime(entered.at,language):tx('Not recorded'),type:tx(entryType),name:entryType==='Mobilisation'?(candidate?.outreach?.name??person.name):person.name,id:mobilisationId(person),
         who:entered?tx(entered.by):tx('Not recorded'),edited:edited?tx(edited.by)+' · '+indiaTime(edited.at,language):tx('Not recorded'),
       },sortValues:{date:entered?.at??'',edited:edited?.at??''},open:edit,edit:canEdit?edit:undefined}]
     })
@@ -146,7 +149,7 @@ function CandidateRegister({store,register,open,canEdit,notify}:{store:Store;reg
   return <div className="mobilisation-register">
     <p className="drawer-explainer">{tx('Demo user')} · {tx(DEMO_USER)} · {tx('India time (IST)')}</p>
     <Table title="2.12 Mobilisation & Registration Register" rows={rows} columns={makeColumns([
-      ['date','Date and time'],['type','Entry type'],['name','Candidate name'],['id','Candidate ID'],['who','Entered by'],['edited','Last edited'],
+      ['date','Date and time'],['type','Entry type'],['name','Candidate name'],['id','Mobilisation ID'],['who','Entered by'],['edited','Last edited'],
     ])} plainFirst showEdit={canEdit} hideStatus notify={notify} emptyTitle={period==='Today'&&!rows.length?'No entries today':undefined}
       filters={<div className="register-filters">
         <label className="select-control"><select aria-label={tx('Register date filter')} value={period} onChange={e=>setPeriod(e.target.value as typeof period)}>

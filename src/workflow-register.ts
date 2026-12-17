@@ -1,5 +1,7 @@
 import type {Store} from './data.ts'
-import {DEMO_USER,indiaDate} from './mobilisation-register.ts'
+import {identityLock} from './registration.ts'
+import type {RegisterState} from './mobilisation-register.ts'
+import {DEMO_USER,indiaDate,readRegister} from './mobilisation-register.ts'
 
 export const entryTypes={
   attendance:'Attendance',completion:'Session / module completion',batch:'Batch created',enrollment:'Candidate enrolled',
@@ -104,6 +106,18 @@ export async function loadWorkflow(){
   return {patches,revision:revision??0}
 }
 
+export async function verifyWorkflowRevision(visible:number){
+  const db=await openDatabase()
+  const revision=await read<number|undefined>(db.transaction('state').objectStore('state').get('revision'))
+  if((revision??0)!==visible)throw Error('Records changed in another tab. Reload to use the latest version.')
+}
+
+export async function backupCandidateLifecycle(register:RegisterState,patches:Patch[]){
+  const db=await openDatabase(), tx=db.transaction('state','readwrite')
+  const state=tx.objectStore('state')
+  if(!await read(state.get('candidate-lifecycle-backup')))await read(state.put({register,patches},'candidate-lifecycle-backup'))
+}
+
 export async function loadSavedDetails(record:RecordRef){
   const db=await openDatabase()
   return read<SavedDetails|undefined>(db.transaction('records').objectStore('records').get(recordKey(record)))
@@ -116,7 +130,16 @@ export async function pageEntries(page:WorkflowPage,first:string,last:string){
   return rows.sort((a,b)=>b.at.localeCompare(a.at))
 }
 
-export async function saveWorkflow(store:Store,revision:number,update:(store:Store)=>WorkflowChange,source?:RegisterEntry){
+export async function saveWorkflow(store:Store,revision:number,update:(store:Store)=>WorkflowChange,source?:RegisterEntry,register?:RegisterState){
+  if(!register)return writeWorkflow(store,revision,update,source)
+  if(!navigator.locks)throw Error('This browser cannot safely save candidate records.')
+  return navigator.locks.request(identityLock,()=>{
+    if(JSON.stringify(readRegister())!==JSON.stringify(register))throw Error('Records changed in another tab. Reload to use the latest version.')
+    return writeWorkflow(store,revision,update,source)
+  })
+}
+
+async function writeWorkflow(store:Store,revision:number,update:(store:Store)=>WorkflowChange,source?:RegisterEntry){
   const db=await openDatabase()
   const tx=db.transaction(['entries','records','patches','state'],'readwrite')
   const patches=tx.objectStore('patches'), state=tx.objectStore('state'), records=tx.objectStore('records'), entries=tx.objectStore('entries')
@@ -143,7 +166,7 @@ export async function saveWorkflow(store:Store,revision:number,update:(store:Sto
     if(change.saved)records.put(change.saved,recordKey(change.record))
     state.put(currentRevision+1,'revision')
     await done
-    return {store:change.store,revision:currentRevision+1}
+    return {store:change.store,revision:currentRevision+1,enrollmentId:change.record.kind==='enrollment'&&!change.editing?change.publicId:undefined}
   }catch(error){
     try{tx.abort()}catch{/* Already completed or aborted. */}
     throw error

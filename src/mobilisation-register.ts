@@ -1,3 +1,4 @@
+import {identityLock} from './registration.ts'
 import {ACTIONS} from './actions.ts'
 import {AS_OF, CONTACT_OUTCOMES, id} from './data.ts'
 import type {Participant,Store} from './data.ts'
@@ -14,8 +15,8 @@ type Stamp={at:string;by:string}
 export type AuditEntry={entered?:Stamp;edited?:Stamp}
 export type OutreachFollowup={id:string;date:string;response:string;next:string;note:string}
 const outreachDetails=(p:Participant)=>({
-  name:p.name,phone:p.phone,contacted:p.contacted,education:p.education,district:p.district,centre:p.centre,
-  batch:p.batch,gender:p.gender,disability:p.disability,source:p.source,mobiliser:p.mobiliser,duplicate:p.duplicate,
+  name:p.name,phone:p.phone,contacted:p.contacted,education:p.education,district:p.district,
+  gender:p.gender,disability:p.disability,source:p.source,mobiliser:p.mobiliser,duplicate:p.duplicate,
 })
 export type OutreachDetails=ReturnType<typeof outreachDetails>
 type CandidateChanges={
@@ -71,7 +72,7 @@ export function previousFollowups(candidate:Participant,change?:CandidateChanges
   return [...saved].reverse().concat(earlier).sort((a,b)=>b.date.localeCompare(a.date))
 }
 
-export function reviseRegister(current:Store,state:RegisterState,command:Command,now=new Date(),legacy:Record<string,string>={}){
+export function reviseRegister(current:Store,state:RegisterState,command:Command,now=new Date()){
   const {kind,values}=command
   const stamp={at:now.toISOString(),by:DEMO_USER}
   const register={...state}
@@ -98,20 +99,18 @@ export function reviseRegister(current:Store,state:RegisterState,command:Command
     const registrationStore=keepingRecordedDate&&candidate.contacted>values.date
       ? {...current,people:current.people.map(p=>p.key===candidate.key?{...p,contacted:values.date}:p)}
       : current
-    const next=registrationAction.apply(registrationStore,{...values,savedRegistrationId:legacy[candidate.key]??'',reservedRegistrationIds:JSON.stringify(Object.values(legacy))})
+    const next=registrationAction.apply(registrationStore,values)
     updated={...next.people.find(p=>p.key===candidate.key)!,contacted:candidate.contacted}
     change={...previous,outreach:previous.outreach??outreachDetails(candidate),registration:kind==='register'?{entered:stamp}:{...previous.registration,edited:stamp}}
   }else{
     requireDate(values.date,undefined,candidate.registered&&candidate.registered<AS_OF&&values.date!==candidate.contacted?candidate.registered:AS_OF)
-    const batch=current.batches.find(item=>item.id===values.batch&&item.centre===values.centre)
-    if(values.batch&&!batch)throw Error('Choose a batch in the selected centre.')
     const details={...(previous.outreach??outreachDetails(candidate)),contacted:values.date,education:values.education,district:values.district,
-      centre:values.centre,batch:values.batch,gender:values.gender,disability:values.disability,source:values.source,mobiliser:values.mobiliser,duplicate:values.duplicate==='Yes'}
+      gender:values.gender,disability:values.disability,source:values.source,mobiliser:values.mobiliser,duplicate:values.duplicate==='Yes'}
     const checks={...candidate.checks}
     if(values.documents==='Verified')checks['Documents verified'] ||= AS_OF
     else delete checks['Documents verified']
-    const {name,phone,centre,batch:batchId,education,district,gender,disability,...shared}=details
-    updated={...candidate,...shared,checks,...(!candidate.registered?{centre,batch:batchId,education,district,gender,disability,project:batch?.project??(centre===candidate.centre?candidate.project:'')}:{}),quality:values.documents==='Verified'?'Verified':candidate.quality==='Missing data'?'Missing data':'Partially verified'}
+    const {name,phone,education,district,gender,disability,...shared}=outreachDetails({...candidate,...details})
+    updated={...candidate,...shared,checks,...(!candidate.registered?{education,district,gender,disability}:{}),quality:values.documents==='Verified'?'Verified':candidate.quality==='Missing data'?'Missing data':'Partially verified'}
     let followups=previous.followups
     if(values.contactOutcome||values.contactDate||values.next||values.note){
       if(!CONTACT_OUTCOMES.some(outcome=>outcome===values.contactOutcome))throw Error('Choose a contact response and date for the follow-up.')
@@ -132,14 +131,14 @@ export function reviseRegister(current:Store,state:RegisterState,command:Command
   return {store:{...current,people:current.people.map(p=>p.key===candidate.key?updated:p)},register}
 }
 
-export async function saveRegister(store:Store,visible:RegisterState,command:Command){
+export async function saveRegister(store:Store,visible:RegisterState,command:Command,verifyRevision:()=>Promise<void>){
   if(!navigator.locks)throw Error('This browser cannot safely save candidate records.')
-  return navigator.locks.request('vnf-ids-registration-numbers',()=>{
+  return navigator.locks.request(identityLock,async()=>{
     const raw=localStorage.getItem(storageKey)
     const latest:RegisterState=raw?JSON.parse(raw):{}
-    const legacy=JSON.parse(localStorage.getItem('vnf-ids-registration-numbers')??'{}')
-    const current=JSON.stringify(latest)===JSON.stringify(visible)?store:applyRegister(store,latest)
-    const next=reviseRegister(current,latest,command,new Date(),legacy)
+    if(JSON.stringify(latest)!==JSON.stringify(visible))throw Error('Records changed in another tab. Reload to use the latest version.')
+    await verifyRevision()
+    const next=reviseRegister(store,latest,command)
     localStorage.setItem(storageKey,JSON.stringify(next.register))
     return next
   })

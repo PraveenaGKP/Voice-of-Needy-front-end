@@ -10,7 +10,7 @@ import {ASSESSMENT_ENABLED} from './features'
 import {useSave} from './save'
 import './style.css'
 import vnfIcon from './vnf-icon.png'
-import {AS_OF,CENTRES,DISABILITIES,DISTRICTS,DOMAINS,EDUCATION,GENDERS,MOBILISERS,MODULES,PROJECTS,SOURCES,fmtDate,month,day,seed} from './data'
+import {AS_OF,CENTRES,DISABILITIES,DISTRICTS,DOMAINS,EDUCATION,GENDERS,MOBILISERS,MODULES,PROJECTS,SOURCES,fmtDate,month,day,seedLegacy} from './data'
 import type {Milestone,Store} from './data'
 import {FILTERS,FY,PAGES,STAGES,days,happened,mean,metrics,scoped} from './metrics'
 import type {Filters,Page,Scope} from './metrics'
@@ -25,12 +25,13 @@ import {LanguageProvider, savedMessage, translate, useLanguage} from './i18n'
 import type {Language} from './i18n'
 import {CandidateRecordForm,MobilisationTables} from './mobilisation-tables'
 import type {CandidateEditor} from './mobilisation-tables'
-import {applyRegister,readRegister,saveRegister} from './mobilisation-register'
+import {applyRegister,readRegister,registrationAction,saveRegister} from './mobilisation-register'
+import {candidateNumber,hasEnrollment,identityLedgerKey,identityLock,migrateCandidateLifecycle,mobilisationId} from './registration'
 import type {RegisterState} from './mobilisation-register'
 import type {RecordRow} from './components'
 import {WorkflowRegisterTable} from './workflow-register-table'
 import {EmployerEditForm} from './employer-workflow'
-import {applyWorkflowPatches,loadSavedDetails,loadWorkflow,saveWorkflow,workflowPages} from './workflow-register'
+import {applyWorkflowPatches,backupCandidateLifecycle,loadSavedDetails,loadWorkflow,saveWorkflow,verifyWorkflowRevision,workflowPages} from './workflow-register'
 import type {RecordRef,RegisterEntry,SavedDetails,WorkflowChange,WorkflowKind,WorkflowPage} from './workflow-register'
 import {applyAttendanceWorkflow,applyWorkflowForm,attendanceFor,followupRef,openWorkflowForm,workflowAction} from './workflow-operations'
 
@@ -201,7 +202,7 @@ function AssessmentBatchEntry({scope,store,saveStore}:{scope:Scope;store:Store;s
   const [batch,setBatch]=useState(scope.batches[0]?.id??'')
   const [phase,setPhase]=useState<'Baseline'|'Endline'>('Baseline')
   const [module,setModule]=useState<(typeof MODULES)[number]>('Retail')
-  const people=scope.people.filter(p=>p.batch===batch&&happened(p.enrolled,scope.at))
+  const people=scope.people.filter(p=>p.batch===batch&&hasEnrollment(p)&&happened(p.enrolled,scope.at))
   const [scores,setScores]=useState<Record<string,string>>({})
   const save=()=>run(()=>{
     const entered=people.filter(p=>scores[p.key]?.trim())
@@ -212,7 +213,7 @@ function AssessmentBatchEntry({scope,store,saveStore}:{scope:Scope;store:Store;s
     saveStore(updated,'Module scores')
     setScores({})
   })
-  return <Panel title="Batch assessment entry" className="assessment-batch"><form className="action-form" onSubmit={event=>{event.preventDefault();void save()}}><div className="batch-entry-controls"><label>Batch<select value={batch} onChange={e=>setBatch(e.target.value)}>{scope.batches.map(b=><option key={b.id}>{b.id}</option>)}</select></label><label>Module<select value={module} onChange={e=>setModule(e.target.value as typeof module)}>{MODULES.map(m=><option key={m}>{m}</option>)}</select></label><label>Assessment type<select value={phase} onChange={e=>setPhase(e.target.value as typeof phase)}><option>Baseline</option><option>Endline</option></select></label></div><div className="assessment-score-list">{people.slice(0,30).map(p=><label key={p.key}><span><strong>{p.name}</strong><small>{p.candidateId}</small></span><input type="number" min="0" max="100" placeholder="Score" value={scores[p.key]??''} onChange={e=>setScores(v=>({...v,[p.key]:e.target.value}))}/></label>)}</div><p className="pending-note">The final module questionnaires are pending. This workflow stores baseline and endline scores separately for every module.</p>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<FormFooter close={()=>setScores({})} saving={saving} label="Save module scores"/></form></Panel>
+  return <Panel title="Batch assessment entry" className="assessment-batch"><form className="action-form" onSubmit={event=>{event.preventDefault();void save()}}><div className="batch-entry-controls"><label>Batch<select value={batch} onChange={e=>setBatch(e.target.value)}>{scope.batches.map(b=><option key={b.id}>{b.id}</option>)}</select></label><label>Module<select value={module} onChange={e=>setModule(e.target.value as typeof module)}>{MODULES.map(m=><option key={m}>{m}</option>)}</select></label><label>Assessment type<select value={phase} onChange={e=>setPhase(e.target.value as typeof phase)}><option>Baseline</option><option>Endline</option></select></label></div><div className="assessment-score-list">{people.slice(0,30).map(p=><label key={p.key}><span><strong>{p.name}</strong><small>{candidateNumber(p)}</small></span><input type="number" min="0" max="100" placeholder="Score" value={scores[p.key]??''} onChange={e=>setScores(v=>({...v,[p.key]:e.target.value}))}/></label>)}</div><p className="pending-note">The final module questionnaires are pending. This workflow stores baseline and endline scores separately for every module.</p>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<FormFooter close={()=>setScores({})} saving={saving} label="Save module scores"/></form></Panel>
 }
 function InlineMobilisationForms({store,scope,saveStore}:{store:Store;scope:Scope;saveStore:(s:Store,item:string)=>void}){
   const [mode,setMode]=useState<'verify'|'follow'|null>(null)
@@ -234,14 +235,22 @@ function Dashboard(){
     catch{return {records:{} as RegisterState,error:true}}
   })
   const [register,setRegister]=useState(initialRegister.records)
-  const [store,setStore]=useState(()=>applyRegister(seed(),initialRegister.records))
+  const [store,setStore]=useState(()=>applyRegister(seedLegacy(),initialRegister.records))
   const [workflowRevision,setWorkflowRevision]=useState<number|null>(null)
   const workflowOpen=useRef(0)
   useEffect(()=>{
     let active=true
-    loadWorkflow().then(({patches,revision})=>{
-      if(active){setStore(current=>applyWorkflowPatches(current,patches));setWorkflowRevision(revision)}
-    }).catch(()=>{if(active)setWorkflowRevision(-1)})
+    const load=async()=>{
+      const latestRegister=readRegister()
+      const {patches,revision}=await loadWorkflow()
+      if(!localStorage.getItem(identityLedgerKey))await backupCandidateLifecycle(latestRegister,patches)
+      const ledger=JSON.parse(localStorage.getItem(identityLedgerKey)??'{}')
+      const migrated=migrateCandidateLifecycle(applyWorkflowPatches(applyRegister(store,latestRegister),patches),ledger)
+      localStorage.setItem(identityLedgerKey,JSON.stringify(migrated.ledger))
+      if(active){setStore(migrated.store);setRegister(latestRegister);setWorkflowRevision(revision)}
+    }
+    const opening=navigator.locks?navigator.locks.request(identityLock,load):load()
+    opening.catch(()=>{if(active)setWorkflowRevision(-1)})
     return ()=>{active=false}
   },[])
   const [page,setPage]=useState<Page>(pageFromHash)
@@ -282,6 +291,12 @@ function Dashboard(){
   const start=(action:Action,defaults?:Record<string,string>)=>{
     const allowed=action===quickAction?canEdit:PAGES.some(p=>canEditPage(p)&&ACTIONS[p].includes(action))
     if(!allowed){notify(tx('You have view access on this page.'));return}
+    if(action===workflowAction('enrollment')){void startWorkflow('enrollment');return}
+    if(action===registrationAction){
+      const candidate=store.people.find(person=>person.key===defaults?.record)
+      push({kind:'candidate-record',editor:candidate?.registered?{kind:'edit-registration',id:candidate.key}:{kind:'register',eligible:scope.people.filter(person=>!person.registered).map(person=>person.key)}})
+      return
+    }
     push({kind:'form',action,defaults})
   }
   const go=(p:Page)=>{if(assessmentBlocked(p)){setMobile(false);notify(assessmentNotice);return}setPage(p);if(p!=='Mobilisation')setFilters(f=>({...f,mobiliser:''}));setTab('analytics');setOverlay([]);setMobile(false);setReadinessFilter('');if(location.hash!=='#'+slug(p))history.pushState(null,'','#'+slug(p));window.scrollTo(0,0)}
@@ -326,7 +341,7 @@ function Dashboard(){
   const actions=ACTIONS[page]
   const updateFilters=(next:Filters)=>setFilters(next)
   const chartSelect=(_next:Selection)=>{}
-  const readinessPeople=scope.people.filter(p=>happened(p.trained,scope.at)).filter(p=>readinessFilter==='profile'?!happened(p.checks['Individual profile']??'',scope.at):readinessFilter==='documents'?!happened(p.checks['Documents verified']??'',scope.at):readinessFilter==='resume'?!happened(p.checks['Current resume']??'',scope.at):readinessFilter==='ready'?!happened(p.ready,scope.at):true)
+  const readinessPeople=scope.people.filter(p=>hasEnrollment(p)&&happened(p.trained,scope.at)).filter(p=>readinessFilter==='profile'?!happened(p.checks['Individual profile']??'',scope.at):readinessFilter==='documents'?!happened(p.checks['Documents verified']??'',scope.at):readinessFilter==='resume'?!happened(p.checks['Current resume']??'',scope.at):readinessFilter==='ready'?!happened(p.ready,scope.at):true)
   const startWorkflow=async (workflow:WorkflowKind,ref?:RecordRef,source?:RegisterEntry)=>{
     if(!canEditPage(workflowPages[workflow]))return
     const request=++workflowOpen.current
@@ -350,15 +365,17 @@ function Dashboard(){
       return key==='status'?{...column,label:'Status'}:column
     })},'employer')
   }
-  const registerFor=(target:WorkflowPage)=><WorkflowRegisterTable key={target} page={target} revision={workflowRevision??0} canEdit={canEdit} notify={notify}
+  const registerFor=(target:WorkflowPage)=><WorkflowRegisterTable key={target} store={store} page={target} revision={workflowRevision??0} canEdit={canEdit} notify={notify}
     open={entry=>void startWorkflow(entry.record.kind,entry.record,entry)}/>
   const saveWorkflowForm=async (update:(current:Store)=>WorkflowChange,message:string,source?:RegisterEntry,savedTitle=false)=>{
     if(workflowRevision===null||workflowRevision<0)throw Error('The register could not be opened.')
-    const next=await saveWorkflow(store,workflowRevision,update,source)
+    const next=await saveWorkflow(store,workflowRevision,update,source,register)
     setStore(next.store)
     setWorkflowRevision(next.revision)
     close()
-    requestAnimationFrame(()=>notify(message,savedTitle))
+    requestAnimationFrame(()=>notify(next.enrollmentId
+      ?tx('Enrollment saved. Candidate ID {id}').replace('{id}',next.enrollmentId)
+      :message,next.enrollmentId?false:savedTitle))
   }
   const showWorkspace=()=>setTab('records')
   const showTask=(name:string)=>push({kind:'task',name})
@@ -398,7 +415,8 @@ function Dashboard(){
       const {editor}=item
       title=editor.kind==='add'?'Add candidate':editor.kind==='import'?'Import mobilisation list':editor.kind==='register'?'Register candidate':editor.kind==='edit-registration'?'Edit registration':'Edit mobilisation record'
       body=<CandidateRecordForm editor={editor} store={store} scope={scope} register={register} readOnly={!canEditPage('Mobilisation')} close={close} save={async command=>{
-        const next=await saveRegister(store,register,command)
+        if(workflowRevision===null||workflowRevision<0)throw Error('The register could not be opened.')
+        const next=await saveRegister(store,register,command,()=>verifyWorkflowRevision(workflowRevision))
         setStore(next.store)
         setRegister(next.register)
         close()
@@ -415,7 +433,7 @@ function Dashboard(){
     }else if(item.kind==='detail'){
       const {detail:d}=item
       const p=store.people.find(p=>p.key===d.id), b=store.batches.find(b=>b.id===d.id), e=store.employers.find(e=>e.id===d.id)
-      if(d.kind==='person'&&p){title=p.name||p.candidateId;subtitle=p.candidateId+' · CANDIDATE RECORD';body=<ParticipantDetail p={p} store={store} scope={scope} page={page} start={start} canEditPage={canEditPage}/>}
+      if(d.kind==='person'&&p){title=p.name||candidateNumber(p)||mobilisationId(p);subtitle=(page==='Mobilisation'?mobilisationId(p):candidateNumber(p))+' · CANDIDATE RECORD';body=<ParticipantDetail p={p} store={store} scope={scope} page={page} start={start} canEditPage={canEditPage}/>}
       if(d.kind==='batch'&&b){title=b.id;subtitle='BATCH WORKSPACE';body=<BatchDetail batch={b} scope={scope} store={store} open={openDetail} start={start} notify={notify} openAttendance={()=>push({kind:'attendance',batch:b.id})} canEdit={canEditPage('Training')}/>}
       if(d.kind==='employer'&&e){title=e.name;subtitle=e.id+' · EMPLOYER PROFILE';body=<EmployerDetail employer={e} scope={scope} store={store} open={openDetail} start={start} notify={notify} canEdit={canEditPage('Employers')}/>}
     }else if(item.kind==='metric'){
@@ -439,6 +457,7 @@ function Dashboard(){
     const key=item.kind+(item.kind==='detail'?item.detail.id:item.kind==='form'?item.action.title:item.kind==='task'||item.kind==='quality'?item.name:'')
     return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'||item.kind==='candidate-record'||item.kind==='workflow'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
   }
+  if(workflowRevision===null)return <div className="loading-page" role="status"><Logo/><span className="spinner"/> {tx('Loading register…')}</div>
   return <LanguageProvider value={{language,tx}}><>
     <Sidebar page={page} go={go} open={mobile} close={()=>setMobile(false)} about={()=>{push({kind:'about'});setMobile(false)}} tx={tx} collapsed={navCollapsed} toggle={()=>setNavCollapsed(value=>!value)}/>
     <div className={'app '+(navCollapsed?'nav-collapsed':'')}>
@@ -452,6 +471,7 @@ function Dashboard(){
       </header>
       <FiltersBar key={page+language} page={page} filters={filters} set={updateFilters} store={store} clear={()=>setFilters({...FILTERS,fy:'2026–27'})} tx={tx}/>
       <main id="main-content">
+        {workflowRevision<0&&<p className="inline-error" role="alert">{tx('The register could not be opened.')}</p>}
         <Hero page={page} tx={tx}/>
         <div className="section-heading"><div><h2>{tx('Key indicators')}</h2></div>
           {canEdit&&page==='Assessment'&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Record assessment')!)}><Plus size={17}/> {tx('Record assessment')}</button>}

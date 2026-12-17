@@ -3,6 +3,20 @@ import {createContext, useContext} from 'react'
 export type Language = 'en' | 'kn'
 
 const kn: Record<string,string> = {
+  "Mobilisation ID":"ಸಮುದಾಯ ಸಂಪರ್ಕ ಐಡಿ",
+  "Not enrolled yet":"ಇನ್ನೂ ದಾಖಲಾಗಿಲ್ಲ",
+  "Assigned on save":"ಉಳಿಸಿದಾಗ ನಿಯೋಜಿಸಲಾಗುತ್ತದೆ",
+  "No registered candidates waiting for enrolment":"ದಾಖಲಾತಿಗಾಗಿ ಕಾಯುತ್ತಿರುವ ನೋಂದಾಯಿತ ಅಭ್ಯರ್ಥಿಗಳು ಯಾರೂ ಇಲ್ಲ",
+  "This candidate has already been allotted or enrolled.":"ಈ ಅಭ್ಯರ್ಥಿಗೆ ಈಗಾಗಲೇ ಕೇಂದ್ರ ಅಥವಾ ಬ್ಯಾಚ್ ಹಂಚಲಾಗಿದೆ ಅಥವಾ ದಾಖಲಾತಿಯಾಗಿದೆ.",
+  "Choose a valid enrolment date.":"ಮಾನ್ಯ ದಾಖಲಾತಿ ದಿನಾಂಕವನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
+  "Choose a valid registration date and name.":"ಮಾನ್ಯ ನೋಂದಣಿ ದಿನಾಂಕ ಮತ್ತು ಹೆಸರನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
+  "The ID sequence has reached its limit.":"ಐಡಿ ಅನುಕ್ರಮವು ಮಿತಿಯನ್ನು ತಲುಪಿದೆ.",
+  "Choose an approved centre and batch.":"ಅನುಮೋದಿಸಲಾದ ಕೇಂದ್ರ ಮತ್ತು ಬ್ಯಾಚ್ ಆಯ್ಕೆಮಾಡಿ.",
+  "Enrollment saved. Candidate ID {id}":"ದಾಖಲಾತಿ ಉಳಿಸಲಾಗಿದೆ. ಅಭ್ಯರ್ಥಿ ಐಡಿ {id}",
+  "Enroll the candidate before recording this update.":"ಈ ನವೀಕರಣವನ್ನು ದಾಖಲಿಸುವ ಮೊದಲು ಅಭ್ಯರ್ಥಿಯನ್ನು ದಾಖಲಿಸಿ.",
+  "Choose an enrolled candidate with a placement record.":"ಉದ್ಯೋಗ ನಿಯೋಜನೆ ದಾಖಲೆ ಹೊಂದಿರುವ ದಾಖಲಾದ ಅಭ್ಯರ್ಥಿಯನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
+  "Import a Mobilisation ID only.":"ಸಮುದಾಯ ಸಂಪರ್ಕ ಐಡಿಯನ್ನು ಮಾತ್ರ ಆಮದು ಮಾಡಿ.",
+  "All Mobilisation IDs in this file already exist.":"ಈ ಫೈಲ್‌ನ ಎಲ್ಲಾ ಸಮುದಾಯ ಸಂಪರ್ಕ ಐಡಿಗಳು ಈಗಾಗಲೇ ಅಸ್ತಿತ್ವದಲ್ಲಿವೆ.",
   "Batch/enrollment record register":"ಬ್ಯಾಚ್ / ದಾಖಲಾತಿ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
   "Candidates readiness record register":"ಅಭ್ಯರ್ಥಿಗಳ ಸಿದ್ಧತಾ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
   "Placement and follow-up records register":"ಉದ್ಯೋಗ ನಿಯೋಜನೆ ಮತ್ತು ಅನುಸರಣೆ ದಾಖಲೆಗಳ ನೋಂದಣಿ",

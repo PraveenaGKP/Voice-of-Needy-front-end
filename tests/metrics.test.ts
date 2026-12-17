@@ -3,12 +3,13 @@ import {test} from 'node:test'
 import {AS_OF,CHECKS,month,newPerson,seed} from '../src/data.ts'
 import type {Store} from '../src/data.ts'
 import {FILTERS,comparison,metrics,readiness,retention,scoped} from '../src/metrics.ts'
-import {ACTIONS} from '../src/actions.ts'
+import {mobilisationId} from '../src/registration.ts'
+import {ACTIONS,MOBILISATION_CSV_HEADER} from '../src/actions.ts'
 
 const emptyStore=():Store=>({people:[],batches:[],employers:[],placementAttempts:[],threshold:12})
 
 test('Outreach and enrolment count stable participant IDs once across records and batches',()=>{
-  const p={...newPerson('C-1','2026-09-01'),participantId:'P-1',registered:'2026-09-10',enrolled:'2026-09-15',batch:'BT-02',previousBatches:['BT-01']}
+  const p={...newPerson('C-1','2026-09-01'),participantId:'P-1',registered:'2026-09-10',enrolled:'2026-09-15',batch:'BT-02',centre:'Hubballi',previousBatches:['BT-01']}
   const items=[p,{...p,key:'another-record',candidateId:'C-dup'},newPerson('C-2','2026-10-01')]
   const cards=metrics('Overview',scoped({...emptyStore(),people:items},FILTERS))
   assert.equal(cards[0].value,2)
@@ -18,7 +19,7 @@ test('Outreach and enrolment count stable participant IDs once across records an
 })
 
 test('Verified job-joining rate excludes offers and unverified starts',()=>{
-  const base={...newPerson('C-1','2025-01-01'),enrolled:'2025-01-10',trained:'2025-02-23',offer:'2025-03-12'}
+  const base={...newPerson('C-1','2025-01-01'),enrolled:'2025-01-10',centre:'Mysuru',batch:'BT-1',trained:'2025-02-23',offer:'2025-03-12'}
   const people=[base,{...base,key:'2',participantId:'P-2',joining:'2025-03-15'},{...base,key:'3',participantId:'P-3',joining:'2025-03-15',verified:'2025-03-20'}]
   const m=metrics('Overview',scoped({...emptyStore(),people},FILTERS)).find(card=>card.name==='Verified job-joining rate')!
   assert.equal(m.num,1)
@@ -88,10 +89,20 @@ test('Registration and enrollment are separate workflow actions',()=>{
   const updated=action.apply(store,{record:'K-1',centre:'Hubballi',name:'Demo Candidate',dob:'2000-01-01',gender:'Woman',disability:'Locomotor',disabilityPercentage:'40',udid:'DEMO-UDID',aadhaarLast4:'1234',education:'Secondary',phone:'9000000001',email:'',district:'Dharwad',address:'Fictional address',guardianName:'Demo guardian',guardianContact:'9000000002',alternateContact:'',emergencyContact:'Demo contact 9000000003',medications:'',allergies:'',residenceRequired:'No',accommodationNeeds:'',batch:'BT-DEMO',rulesAcknowledged:'Yes',mediaConsent:'No',declaration:'Yes',managerApproval:'Approved',date:'2026-11-10'})
   assert.equal(updated.people[0].registered,'2026-11-10')
   assert.equal(updated.people[0].enrolled,'')
-  assert.equal(updated.people[0].registration?.registrationId,'2026-HUB-DEMO-001')
+  assert.equal(updated.people[0].registration?.registrationId,'2026-DEM-0001')
+  assert.equal(updated.people[0].centre,'')
+  assert.equal(updated.people[0].batch,'')
+  assert.equal(updated.people[0].candidateId,'')
   const enroll=ACTIONS.Training.find(action=>action.title==='Enroll candidate')
   assert.ok(enroll)
-  const enrolled=enroll.apply(updated,{record:'K-1',batch:'BT-DEMO',date:'2026-11-10',note:''})
+  const fields={record:'K-1',centre:'Hubballi',batch:'BT-DEMO',date:'2026-11-10',note:''}
+  assert.throws(()=>enroll.apply(store,fields),/Register the candidate/)
+  assert.throws(()=>enroll.apply(updated,{...fields,centre:'Mysuru'}),/selected centre/)
+  assert.throws(()=>enroll.apply({...updated,people:[{...updated.people[0],dropout:'2026-11-12'}]},fields),/already been allotted/)
+  const enrolled=enroll.apply(updated,fields)
+  assert.equal(enrolled.people[0].candidateId,'2026-HUB-DEMO-001')
+  assert.equal(enrolled.people[0].registration?.registrationId,'2026-DEM-0001')
+  assert.throws(()=>enroll.apply(enrolled,fields),/already been allotted/)
   assert.equal(enrolled.people[0].enrolled,'2026-11-10')
   assert.equal(enrolled.people[0].centre,'Hubballi')
 })
@@ -119,7 +130,7 @@ test('Mobilisation supports adding an individual candidate',()=>{
 })
 
 test('Trainer readiness form updates stages, preferences and final sign-off together',()=>{
-  const candidate={...newPerson('C-1','2026-09-01'),key:'K-1',trained:'2026-10-15'}
+  const candidate={...newPerson('C-1','2026-09-01'),key:'K-1',centre:'Hubballi',batch:'BT-1',enrolled:'2026-09-01',trained:'2026-10-15'}
   const action=ACTIONS['Employment Readiness'].find(action=>action.title==='Update candidate readiness')
   assert.ok(action)
   const updated=action.apply({...emptyStore(),people:[candidate]},{record:'K-1',profileStatus:'Complete',documentsStatus:'Complete',resumeStatus:'Complete',interviewStatus:'Complete',role:'Retail Associate',district:'Dharwad',relocation:'With support',travel:'Local travel support',access:'Step-free workplace',readinessDecision:'Mark placement-ready',date:'2026-11-15',note:'Demo update'})
@@ -128,7 +139,7 @@ test('Trainer readiness form updates stages, preferences and final sign-off toge
   assert.equal(updated.people[0].checks['Current resume'],'2026-11-15')
 })
 
-test('Mobilisation imports skip Candidate IDs already present or repeated in the file',()=>{
+test('Mobilisation imports accept only mobilisation data and skip repeated IDs',()=>{
   const action=ACTIONS.Mobilisation.find(action=>action.title==='Upload target list')
   assert.ok(action)
   const original=newPerson('C-01','2026-11-01')
@@ -139,9 +150,15 @@ test('Mobilisation imports skip Candidate IDs already present or repeated in the
   const repeat='c-02,Repeated fictional candidate,9000000002,2026-11-01,Secondary'
   const fields={mobiliser:'Mobiliser 1',csv:[header,existing,incoming,repeat].join('\r\n')}
   const updated=action.apply(store,fields)
-  assert.deepEqual(updated.people.map(p=>p.candidateId),['C-01','C-02'])
+  assert.deepEqual(updated.people.map(mobilisationId),['C-01','C-02'])
   assert.equal(updated.people[0],original)
   assert.throws(()=>action.apply(updated,fields),/already exist/)
   const legacy={...fields,csv:'candidate_name,phone,assigned_date,education\nLegacy fictional candidate,9000000003,2026-11-01,Secondary'}
   assert.equal(action.apply(updated,legacy).people.length,3)
+  const csv=rows=>({mobiliser:'Mobiliser 1',csv:rows.join('\n')})
+  assert.throws(()=>action.apply(updated,csv([header+',centre',incoming+',Mysuru'])),/listed CSV headers/)
+  assert.throws(()=>action.apply(updated,csv([header+',registration_id',incoming+',2026-NEW-1001'])),/assigned by the registration form/)
+  assert.throws(()=>action.apply(updated,csv([MOBILISATION_CSV_HEADER.join(','),incoming.replace('C-02','2026-HES-2611-2-001')])),/Mobilisation ID only/)
+  assert.equal(updated.people[1].candidateId,'')
+  assert.equal(updated.people[1].centre,'')
 })

@@ -8,23 +8,23 @@ import type {Page,Scope} from './metrics'
 import {batchSummary,latestStatus,suitability} from './analytics'
 import {Badge,Empty,Table,integer,valueText} from './components'
 import type {Column,RecordRow} from './components'
-import {ACTIONS,quickAction,recordActions} from './actions'
+import {ACTIONS,followupStart,quickAction,recordActions} from './actions'
 import type {Action} from './actions'
 import {useLanguage} from './i18n'
-import {registrationValue} from './registration'
+import {candidateAliases,candidateNumber,hasEnrollment,mobilisationId,registrationValue} from './registration'
 
 export type Detail={kind:'person'|'batch'|'employer';id:string}
 type Open=(d:Detail)=>void
 type Start=(action:Action,defaults?:Record<string,string>)=>void
 const cols=(fields:[string,string,boolean?][]):Column[]=>fields.map(([key,label,status])=>({key,label,status}))
 const participant=cols([['name','Candidate name'],['id','Candidate ID'],['centre','Centre'],['batch','Batch'],['district','District'],['status','Stage',true],['quality','Verification',true]])
-const mobil=cols([['name','Candidate name'],['id','Candidate ID'],['registrationId','Registration ID'],['phone','Phone'],['mobiliser','Mobiliser'],['date','Assigned date'],['stage','Stage',true],['documents','Documents',true],['ready','Registration readiness',true],['next','Next follow-up'],['registration','Registration',true],['centre','Centre'],['batch','Batch']])
+const mobil=cols([['name','Candidate name'],['id','Mobilisation ID'],['registrationId','Registration ID'],['phone','Phone'],['mobiliser','Mobiliser'],['date','Assigned date'],['stage','Stage',true],['documents','Documents',true],['ready','Registration readiness',true],['next','Next follow-up'],['registration','Registration',true],['centre','Centre'],['batch','Batch']])
 const assess=cols([['name','Candidate name'],['id','Candidate ID'],['batch','Batch'],['centre','Centre'],['base','Baseline'],['end','Endline'],['gain','Score change'],['profile','Profile',true],['reason','Missing reason'],['quality','Verification',true]])
 const ready=cols([['name','Candidate name'],['id','Candidate ID'],['batch','Batch'],['centre','Centre'],['profile','Profile',true],['documents','Documents',true],['resume','Resume',true],['interview','Interview prep',true],['gate','Readiness',true],['vacancy','Vacancy mapping'],['quality','Verification',true]])
 const place=cols([['name','Candidate name'],['id','Candidate ID'],['batch','Batch'],['employer','Employer'],['role','Role'],['interview','Interview date'],['result','Interview result'],['offer','Offer status'],['joining','Joining date'],['verify','Joining verification',true],['suitability','Suitability',true],['latest','Employment status',true],['next','Next follow-up'],['milestone','Next milestone']])
 const appearances=cols([['candidate','Candidate ID'],['batch','Batch'],['centre','Centre'],['date','Appearance date'],['employer','Employer'],['role','Role'],['outcome','Outcome',true],['income','Income'],['reason','Rejection reason'],['next','Next step']])
 const followups=cols([['candidate','Candidate ID'],['batch','Batch'],['milestone','Milestone'],['due','Due date'],['date','Recorded date'],['status','Employment status',true],['same','Same employer'],['income','Current income'],['reason','Reason for leaving'],['next','Next step']])
-const batches=cols([['id','Batch ID'],['centre','Centre'],['project','Project'],['start','Start date'],['end','Planned end'],['seats','Batch size'],['enrolled','Registered'],['active','Active'],['completed','Completed'],['dropped','Dropped out'],['sessions','Sessions completed'],['attendance','Attendance'],['status','Batch status',true]])
+const batches=cols([['id','Batch ID'],['centre','Centre'],['project','Project'],['start','Start date'],['end','Planned end'],['seats','Batch size'],['enrolled','Enrolled'],['active','Active'],['completed','Completed'],['dropped','Dropped out'],['sessions','Sessions completed'],['attendance','Attendance'],['status','Batch status',true]])
 const comparisons=cols([['id','Batch ID'],['centre','Centre'],['project','Project'],['completion','Training completion'],['placement','Placed'],['retention','Retained'],['status','Batch status',true]])
 const employers=cols([['id','Employer ID'],['name','Company'],['location','Location'],['status','Manual status',true],['auto','Automated status',true],['engagement','Last engagement'],['days','Days since engagement'],['roles','Current roles'],['vacancies','Open positions'],['access','Accessibility considerations'],['mapped','Candidates mapped'],['interviews','Interviews'],['joinings','Verified joinings'],['quality','Verification',true],['next','Next action']])
 const miss='Missing data'
@@ -39,14 +39,14 @@ export function personRecords(people:Participant[],scope:Scope,store:Store,open:
   const columns=page==='Mobilisation'?mobil:page==='Assessment'?assess:page==='Employment Readiness'?ready:page==='Placement & Retention'?place:participant
   const rows:RecordRow[]=[...people].sort((a,b)=>b.contacted.localeCompare(a.contacted)||b.candidateId.localeCompare(a.candidateId)).map(p=>{
     const stage=status(p,at)
-    const values:RecordRow['values']={name:p.name||'Demo candidate',id:p.candidateId,centre:listed(p.centre),batch:listed(p.batch),district:listed(p.district),status:stage,quality:p.quality}
+    const values:RecordRow['values']={name:p.name||'Demo candidate',id:page==='Mobilisation'?mobilisationId(p):candidateNumber(p)||'—',centre:listed(p.centre),batch:listed(p.batch),district:listed(p.district),status:stage,quality:p.quality}
     let rowStatus=stage as string
     if(page==='Mobilisation'){
       const documents=happened(p.checks['Documents verified']??'',at)?'Verified':'Pending'
       const registration=happened(p.registered,at)?'Registered':p.response==='Interested'?'Not registered':'Not ready'
       const ready=p.response==='Interested'&&p.eligibility==='Eligible'&&documents==='Verified'&&!happened(p.registered,at)?'Ready':'Not ready'
       rowStatus=registration
-      const stageNo=happened(p.enrolled,at)?'4':documents==='Verified'&&p.response==='Interested'?'3':Boolean(p.contactOutcome)||p.response!=='Pending'?'2':'1'
+      const stageNo=happened(p.registered,at)?'4':documents==='Verified'&&p.response==='Interested'?'3':Boolean(p.contactOutcome)||p.response!=='Pending'?'2':'1'
       Object.assign(values,{registrationId:registrationValue(p),phone:p.phone||'—',date:p.contacted,mobiliser:listed(p.mobiliser),stage:stageNo,documents,ready,next:p.nextContact||'—',registration})
     }
     if(page==='Assessment'){
@@ -63,14 +63,14 @@ export function personRecords(people:Participant[],scope:Scope,store:Store,open:
       const nextMilestone=milestone??(p.joining?MILESTONES.find(n=>['Missing data','Not yet due','Unreachable','Unverified'].includes(retention(p,n,at))):undefined)
       Object.assign(values,{employer:store.employers.find(e=>e.id===p.employer)?.name??'—',role:p.role||'—',interview:p.interview||'—',result:p.interviewResult||'—',offer:happened(p.offer,at)?'Received · '+p.offer:'Pending',joining:happened(p.joining,at)?p.joining:'—',verify:happened(p.verified,at)?'Verified':happened(p.joining,at)?'Unverified':'Not yet due',suitability:happened(p.joining,at)?suitability(p):'Not yet due',latest:rowStatus,next:p.nextFollow||'—',milestone:nextMilestone?nextMilestone+' months · '+month(p.joining,nextMilestone):'—'})
     }
-    return {id:p.key,status:rowStatus,values,open:()=>open({kind:'person',id:p.key})}
+    return {id:p.key,status:rowStatus,searchValues:candidateAliases(p),values,open:()=>open({kind:'person',id:p.key})}
   })
   return {columns,rows}
 }
 export function mobilisationRecords(people:Participant[],scope:Scope,store:Store,open:Open){
   const uniqueById=new Map<string,Participant>()
   for(const person of people){
-    const id=person.candidateId.trim().toUpperCase()||person.key
+    const id=mobilisationId(person).trim().toUpperCase()||person.key
     const previous=uniqueById.get(id)
     if(!previous||(!happened(previous.registered,scope.at)&&happened(person.registered,scope.at)))uniqueById.set(id,person)
   }
@@ -98,11 +98,25 @@ export function batchRecords(items:Batch[],s:Scope,open:Open,compare=false){
   })}
 }
 export function placementAttemptRecords(scope:Scope,store:Store,open:Open){
-  const rows=scope.placementAttempts.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(a=>({id:a.id,status:a.outcome,values:{candidate:a.candidateId,batch:a.batch,centre:a.centre,date:a.date,employer:store.employers.find(e=>e.id===a.employerId)?.name??'—',role:a.role,outcome:a.outcome,income:a.income?'₹'+a.income.toLocaleString('en-IN'):'—',reason:a.rejectionReason||'—',next:a.nextStep},open:()=>open({kind:'person',id:a.candidateKey})}))
+  const people=new Map(store.people.map(person=>[person.key,person]))
+  const rows=scope.placementAttempts.slice().sort((a,b)=>b.date.localeCompare(a.date)).flatMap(a=>{
+    const person=people.get(a.candidateKey)
+    if(!person||!hasEnrollment(person))return []
+    return [{id:a.id,status:a.outcome,searchValues:candidateAliases(person),values:{candidate:candidateNumber(person)||'—',batch:a.batch,centre:a.centre,date:a.date,employer:store.employers.find(e=>e.id===a.employerId)?.name??'—',role:a.role,outcome:a.outcome,income:a.income?'₹'+a.income.toLocaleString('en-IN'):'—',reason:a.rejectionReason||'—',next:a.nextStep},open:()=>open({kind:'person',id:a.candidateKey})}]
+  })
   return {columns:appearances,rows}
 }
 export function followupRecords(scope:Scope,open:Open){
-  const rows=scope.people.flatMap(p=>MILESTONES.flatMap(milestone=>{const f=p.followups[milestone];if(!p.joining||(!f&&month(p.joining,milestone)>scope.at))return [];const state=f?.state??'Missing data';return [{id:p.key+'-'+milestone,status:state,values:{candidate:p.candidateId,batch:p.batch||'—',milestone:milestone+' months',due:month(p.joining,milestone),date:f?.date??'—',status:state,same:f?.sameEmployer??(state==='Same employer'?'Yes':state==='Different employer'?'No':'—'),income:f?.currentIncome?'₹'+f.currentIncome.toLocaleString('en-IN'):'—',reason:f?.reasonLeaving||f?.note||'—',next:f?.nextStep||p.nextFollow||'—'},open:()=>open({kind:'person',id:p.key})}] }))
+  const rows=scope.people.filter(hasEnrollment).flatMap(p=>{
+    const start=followupStart(scope,p)
+    if(!start)return []
+    return MILESTONES.flatMap(milestone=>{
+      const f=p.followups[milestone], due=month(start,milestone)
+      if(!f&&due>scope.at)return []
+      const state=f?.state??'Missing data'
+      return [{id:p.key+'-'+milestone,status:state,searchValues:candidateAliases(p),values:{candidate:candidateNumber(p)||'—',batch:p.batch||'—',milestone:milestone+' months',due,date:f?.date??'—',status:state,same:f?.sameEmployer??(state==='Same employer'?'Yes':state==='Different employer'?'No':'—'),income:f?.currentIncome?'₹'+f.currentIncome.toLocaleString('en-IN'):'—',reason:f?.reasonLeaving||f?.note||'—',next:f?.nextStep||p.nextFollow||'—'},open:()=>open({kind:'person',id:p.key})}]
+    })
+  })
   return {columns:followups,rows:rows.sort((a,b)=>String(b.values.due).localeCompare(String(a.values.due)))}
 }
 export function employerRecords(items:Employer[],s:Scope,open:Open){
@@ -150,7 +164,7 @@ export function ParticipantDetail({p,store,scope,page,start,canEditPage}:{p:Part
   const allActions=available.length||!canEditPage('Mobilisation')?available:recordActions('Mobilisation','person')
   return <>
     <div className="detail-badges"><Badge>{status(p,at)}</Badge><Badge>{p.quality}</Badge>{p.duplicate&&<Badge>Possible duplicate</Badge>}</div>
-    <dl className="details-grid"><div><dt>Candidate name</dt><dd>{p.name||'Demo candidate'}</dd></div><div><dt>Phone</dt><dd>{p.phone||'—'}</dd></div><div><dt>Candidate ID</dt><dd>{p.candidateId}</dd></div><div><dt>Centre / batch</dt><dd>{listed(p.centre)} · {listed(p.batch)}</dd></div><div><dt>District</dt><dd>{listed(p.district)}</dd></div><div><dt>Next action</dt><dd>{fmtDate(p.nextFollow||p.nextContact)}</dd></div></dl>
+    <dl className="details-grid"><div><dt>Candidate name</dt><dd>{p.name||'Demo candidate'}</dd></div><div><dt>Phone</dt><dd>{p.phone||'—'}</dd></div><div><dt>{tx(page==='Mobilisation'?'Mobilisation ID':'Candidate ID')}</dt><dd>{(page==='Mobilisation'?mobilisationId(p):candidateNumber(p))||'—'}</dd></div><div><dt>Centre / batch</dt><dd>{listed(p.centre)} · {listed(p.batch)}</dd></div><div><dt>District</dt><dd>{listed(p.district)}</dd></div><div><dt>Next action</dt><dd>{fmtDate(p.nextFollow||p.nextContact)}</dd></div></dl>
     {canEdit?<QuickButtons actions={available.slice(0,1).concat(quickAction)} start={start} defaults={{record:p.key,employer:p.employer,...(page==='Employment Readiness'?{batch:p.batch}:{})}}/>:<p className="read-only-note"><strong>{tx('View only')}</strong> · {tx('You have view access on this page.')}</p>}
     <Tabs tabs={['Mobilisation','Registration','Timeline','Readiness',...(ASSESSMENT_ENABLED?['Assessments']:[]),'Follow-ups',...(canEdit?['Actions']:[])]} selected={tab} set={setTab}/>
     {tab==='Mobilisation'&&<div className="checklist"><div><span><strong>Assigned mobiliser</strong><small>{fmtDate(p.contacted)}</small></span><Badge>{p.mobiliser||'Unassigned'}</Badge></div><div><span>Latest response</span><Badge>{p.contactOutcome||p.response}</Badge></div><div><span>Documents</span><Badge>{happened(p.checks['Documents verified']??'',at)?'Verified':'Pending'}</Badge></div><div><span>Next follow-up</span><strong>{fmtDate(p.nextContact)}</strong></div>{canEditPage('Mobilisation')&&<QuickButtons actions={recordActions('Mobilisation','person').filter(a=>a.title!=='Register candidate').slice(0,4)} start={start} defaults={{record:p.key}}/>}</div>}

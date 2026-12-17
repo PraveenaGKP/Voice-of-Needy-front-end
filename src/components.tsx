@@ -11,7 +11,6 @@ import {formFields} from './actions'
 import type {Action} from './actions'
 import {useLanguage} from './i18n'
 import {useSave} from './save'
-import {commitRegistration} from './registration'
 
 export const integer=(n:number)=>new Intl.NumberFormat('en-IN').format(n)
 export const valueText=(n:number|null,unit='')=>n===null?'—': (unit==='%'||unit===' pts'?n.toFixed(1):new Intl.NumberFormat('en-IN',{maximumFractionDigits:1}).format(n))+unit
@@ -35,7 +34,7 @@ export function MetricCard({m,icon,colour,onClick,simple=false,targetTotal}:{m:M
     <div className="metric-context"><span>{context||'\u00a0'}</span></div>
   </div>
 }
-export type RecordRow={edit?:()=>void;sortValues?:Record<string,string|number>;id:string;status:string;values:Record<string,string|number>;open:()=>void}
+export type RecordRow={searchValues?:string[];edit?:()=>void;sortValues?:Record<string,string|number>;id:string;status:string;values:Record<string,string|number>;open:()=>void}
 export type Column={key:string;label:string;status?:boolean}
 export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,staticRows=false,filters,namedExport=false}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;staticRows?:boolean;filters?:ReactNode;namedExport?:boolean}){
   const {tx}=useLanguage()
@@ -45,7 +44,7 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
   const [page,setPage]=useState(0)
   const searchId=useId()
   const states=statusOptions??[...new Set(rows.map(r=>r.status))].sort()
-  const matching=rows.filter(r=>(!filter||r.status===filter)&&Object.values(r.values).some(v=>String(v).toLowerCase().includes(search.trim().toLowerCase())))
+  const matching=rows.filter(r=>(!filter||r.status===filter)&&[...Object.values(r.values),...r.searchValues??[]].some(v=>String(v).toLowerCase().includes(search.trim().toLowerCase())))
   if(sort.key)matching.sort((a,b)=>{
     const l=a.sortValues?.[sort.key]??a.values[sort.key], r=b.sortValues?.[sort.key]??b.values[sort.key]
     const compare=typeof l==='number'&&typeof r==='number'?l-r:String(l??'').localeCompare(String(r??''),undefined,{numeric:true})
@@ -122,8 +121,7 @@ export function ActionForm({action,store,scope,defaults,save,close,commit,locked
         throw new Error('Choose an available record before saving.')
       }
       if(commit){await commit(cleaned);return}
-      const allocating=action.title==='Register candidate'||action.title==='Enroll candidate'
-      save?.(allocating?await commitRegistration(store,cleaned,action.apply):action.apply(store,cleaned))
+      save?.(action.apply(store,cleaned))
     })
   }
   return <form onSubmit={submit} className="action-form" aria-busy={saving}><fieldset className="action-fields" disabled={saving||readOnly}><p className="form-intro">{tx('Use fictional information only. Required fields are marked with an asterisk.')}</p>{fields.map(f=>{

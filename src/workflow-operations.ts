@@ -4,6 +4,7 @@ import {AS_OF,MILESTONES,event,month,sessionsForBatch} from './data.ts'
 import type {AttendanceSheet,Batch,Participant,PlacementAttempt,PlacementOutcome,Store} from './data.ts'
 import type {Scope} from './metrics.ts'
 import {saveAttendance} from './training.ts'
+import {candidateNumber,hasEnrollment} from './registration.ts'
 import {workflowPages} from './workflow-register.ts'
 import type {PlacementState,RecordRef,SavedDetails,SummaryPart,WorkflowChange,WorkflowKind} from './workflow-register.ts'
 
@@ -76,9 +77,9 @@ export function openWorkflowForm(store:Store,scope:Scope,kind:Exclude<WorkflowKi
   const original=workflowAction(kind)
   let action=original, values:Record<string,string>={}
   if(kind==='readiness'&&!ref){
-    const enrolledScope={...scope,people:store.people.filter(person=>person.enrolled)}
+    const enrolledScope={...scope,people:store.people.filter(hasEnrollment)}
     action=formAction(original,(s,_sc,v)=>{
-      const person=v.record?store.people.find(item=>item.key===v.record&&item.enrolled&&item.batch===v.batch):undefined
+      const person=v.record?store.people.find(item=>item.key===v.record&&hasEnrollment(item)&&item.batch===v.batch):undefined
       const latest=person?.events.findLast(event=>event.label===original.title)
       return formFields(original,s,enrolledScope,v).map(field=>{
         if(field.key==='date'&&latest)return {...field,value:latest.date}
@@ -94,9 +95,10 @@ export function openWorkflowForm(store:Store,scope:Scope,kind:Exclude<WorkflowKi
       const recordedDate=notes?.date||person.checks['Trainer sign-off']||scope.at
       values={...saved?.values,record:person.key,batch:person.batch,date:kind==='enrollment'?person.enrolled:recordedDate,note:notes?.note??saved?.values.note??''}
       action=formAction(original,(s,sc,v)=>[
-        text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',person.candidateId),
+        text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',candidateNumber(person)),
         ...(kind==='readiness'?[text('batchId','Batch',person.batch),text('centre','Centre',person.centre)]:[]),
-        ...original.fields(s,sc,{...v,record:person.key}),
+        ...(kind==='enrollment'?[text('centre','Centre',person.centre),text('batchId','Batch ID',person.batch)]:[]),
+        ...original.fields(s,sc,{...v,record:person.key}).filter(field=>kind!=='enrollment'||!['centre','batch'].includes(field.key)),
       ])
       if(kind==='readiness'){
         for(const key of ['profileStatus','documentsStatus','resumeStatus','interviewStatus','role','district','relocation','travel','access','readinessDecision'])delete values[key]
@@ -121,7 +123,7 @@ export function openWorkflowForm(store:Store,scope:Scope,kind:Exclude<WorkflowKi
       const attempt=byPlacement(store,ref.id), person=byPerson(store,attempt.candidateKey)
       values=asPlacement(attempt)
       action=formAction(original,(s,sc,v)=>[
-        text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',person.candidateId),
+        text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',candidateNumber(person)),
         ...original.fields(s,sc,v).map(field=>{
           if(field.key==='placementEmployer'&&!field.options?.some(option=>typeof option!=='string'&&option.value===attempt.employerId)){
             return {...field,options:[...field.options??[],{value:attempt.employerId,label:s.employers.find(item=>item.id===attempt.employerId)?.name??attempt.employerId}]}
@@ -138,7 +140,7 @@ export function openWorkflowForm(store:Store,scope:Scope,kind:Exclude<WorkflowKi
       values={record:person.key,milestone:String(milestone),date:followup?.date??AS_OF,state:followup?.state??'Missing data',
         sameEmployer:followup?.sameEmployer??(followup?.state==='Same employer'?'Yes':followup?.state==='Different employer'?'No':'Not applicable'),
         note:followup?.note??'',nextStep:followup?.nextStep??'',reasonLeaving:followup?.reasonLeaving??'',currentIncome:String(followup?.currentIncome??0)}
-      action=formAction(original,(s,sc,v)=>[text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',person.candidateId),...original.fields(s,sc,v)])
+      action=formAction(original,(s,sc,v)=>[text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',candidateNumber(person)),...original.fields(s,sc,v)])
     }
   }
   const fields=formFields(action,store,scope,values)
@@ -209,7 +211,7 @@ export function applyWorkflowForm(store:Store,kind:Exclude<WorkflowKind,'attenda
     if(!before)next=action.apply(store,values)
     else{
       if(values.end<values.start)throw Error('The planned end date must be on or after the start date.')
-      const occupied=store.people.filter(person=>person.batch===before.id&&person.enrolled).length
+      const occupied=store.people.filter(person=>person.batch===before.id&&hasEnrollment(person)).length
       if(Number(values.seats)<occupied)throw Error('Batch size cannot be smaller than the current enrolment.')
       const sessions=before.start!==values.start&&before.sessions.every(session=>session.status==='Planned')&&!before.attendanceSheets?.length
         ? sessionsForBatch(before.id,values.start):before.sessions
@@ -237,28 +239,29 @@ export function applyWorkflowForm(store:Store,kind:Exclude<WorkflowKind,'attenda
   }else if(kind==='enrollment'||kind==='readiness'){
     const person=byPerson(store,ref?.id??values.record)
     values.record=person.key
-    let existing=store
     if(kind==='readiness'){
-      if(!ref&&(!person.enrolled||!values.batch||values.batch!==person.batch))throw Error('Choose a candidate from the selected batch.')
+      if(!hasEnrollment(person))throw Error('Enroll the candidate before recording this update.')
+      if(!ref&&(!values.batch||values.batch!==person.batch))throw Error('Choose a candidate from the selected batch.')
       values.batch=person.batch
     }
-    if(kind==='enrollment'&&ref&&values.batch!==person.batch){
-      const hasAttendance=store.batches.some(batch=>batch.id===person.batch&&batch.attendanceSheets?.some(sheet=>sheet.marks[person.key]))
-      if(hasAttendance)throw Error('This enrolment has attendance. Keep its current batch.')
-      existing=replacePerson(store,{...person,enrolled:''})
-    }
-    next=action.apply(existing,values)
+    if(kind==='enrollment'&&ref){
+      if(!hasEnrollment(person))throw Error('Enroll the candidate before recording this update.')
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(values.date)||values.date<person.registered||values.date>AS_OF)throw Error('Choose a valid enrolment date.')
+      values.batch=person.batch
+      next=replacePerson(store,{...person,enrolled:values.date})
+    }else next=action.apply(store,values)
     const eventId=saved?.eventId??(kind==='readiness'?person.events.findLast(item=>item.label===action.title)?.id:undefined)
     if(eventId){
       const p=byPerson(next,person.key)
       next=replacePerson(next,{...p,events:person.events.map(item=>item.id===eventId?{...item,date:values.date,note:values.note}:item)})
     }
     details={values,eventId:eventId??byPerson(next,person.key).events.at(-1)?.id}
-    record={kind,id:person.key};name=person.name;publicId=person.candidateId
+    record={kind,id:person.key};name=person.name;publicId=candidateNumber(byPerson(next,person.key))
     summary=[values.batch,kind==='readiness'?values.readinessDecision:values.date]
   }else if(kind==='placement'){
     const before=ref?byPlacement(store,ref.id):undefined
     const person=byPerson(store,before?.candidateKey??values.record)
+    if(!hasEnrollment(person))throw Error('Enroll the candidate before recording this update.')
     if(before){
       values.record=person.key
       next=editPlacement(store,before,values,saved)
@@ -269,7 +272,7 @@ export function applyWorkflowForm(store:Store,kind:Exclude<WorkflowKind,'attenda
     }
     const placement=before??next.placementAttempts.find(item=>!store.placementAttempts.some(previous=>previous.id===item.id))??unavailable()
     details={values,placementBefore:saved?.placementBefore??(before?undefined:placementState(person)),eventId:saved?.eventId??(before?undefined:byPerson(next,person.key).events.at(-1)?.id)}
-    record={kind,id:placement.id};name=person.name;publicId=person.candidateId
+    record={kind,id:placement.id};name=person.name;publicId=candidateNumber(person)
     summary=[values.role,values.placementOutcome]
   }else if(kind==='followup'){
     const existing=ref?followupFor(store,ref.id):undefined
@@ -285,7 +288,7 @@ export function applyWorkflowForm(store:Store,kind:Exclude<WorkflowKind,'attenda
     const followup=candidate.followups[milestone]??unavailable()
     if(prior)next=replacePerson(next,{...candidate,followups:{...candidate.followups,[milestone]:{...followup,id:prior.id}}})
     editing=Boolean(prior)
-    record={kind,id:person.key+'|'+(prior?.id??followup.id)};name=person.name;publicId=person.candidateId
+    record={kind,id:person.key+'|'+(prior?.id??followup.id)};name=person.name;publicId=candidateNumber(person)
     summary=[{label:'Milestone',value:milestone},values.state]
   }else{
     next=action.apply(store,values)
