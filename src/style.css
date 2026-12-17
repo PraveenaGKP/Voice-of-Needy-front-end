@@ -184,3 +184,14 @@ button,input,select,textarea{font-size:var(--type-body)}
 .attendance-invalid{border-color:#b63339;background:#fff2f2}
 .attendance-invalid [role="status"]{color:#9c292e}
 @media(max-width:360px){.attendance-candidate{grid-template-columns:1fr}}
+
+.scroll-table .candidate-edit-cell{position:sticky;right:0;z-index:2;background:#fff;width:1%;box-shadow:-8px 0 12px -12px #006a9d99}
+.scroll-table th.candidate-edit-cell{z-index:4;background:#e9f7fd;padding:9px 10px}
+.scroll-table tr:nth-child(even) td.candidate-edit-cell{background:#fbfdfe}
+.candidate-edit-cell .record-link{min-height:36px}
+.register-filters{display:flex;flex-wrap:wrap;gap:8px}
+.mobilisation-register>.drawer-explainer{margin:16px 0 0}
+.mobilisation-history ul{display:grid;gap:8px;margin:6px 0;padding:0;list-style:none}
+.mobilisation-history li{padding:8px 10px;background:#f2f9fc;border-radius:6px}
+.mobilisation-history p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:690px){.mobilisation-register .table-tools{flex-wrap:wrap}}

@@ -35,9 +35,9 @@ export function MetricCard({m,icon,colour,onClick,simple=false,targetTotal}:{m:M
     <div className="metric-context"><span>{context||'\u00a0'}</span></div>
   </div>
 }
-export type RecordRow={id:string;status:string;values:Record<string,string|number>;open:()=>void}
+export type RecordRow={edit?:()=>void;sortValues?:Record<string,string|number>;id:string;status:string;values:Record<string,string|number>;open:()=>void}
 export type Column={key:string;label:string;status?:boolean}
-export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[]}){
+export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,filters}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;filters?:ReactNode}){
   const {tx}=useLanguage()
   const [search,setSearch]=useState('')
   const [filter,setFilter]=useState('')
@@ -47,7 +47,7 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
   const states=statusOptions??[...new Set(rows.map(r=>r.status))].sort()
   const matching=rows.filter(r=>(!filter||r.status===filter)&&Object.values(r.values).some(v=>String(v).toLowerCase().includes(search.trim().toLowerCase())))
   if(sort.key)matching.sort((a,b)=>{
-    const l=a.values[sort.key], r=b.values[sort.key]
+    const l=a.sortValues?.[sort.key]??a.values[sort.key], r=b.sortValues?.[sort.key]??b.values[sort.key]
     const compare=typeof l==='number'&&typeof r==='number'?l-r:String(l??'').localeCompare(String(r??''),undefined,{numeric:true})
     return sort.asc?compare:-compare
   })
@@ -65,11 +65,11 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
   }
   return <section className={'panel table-panel '+(compact?'compact':'')} aria-label={tx(title)}>
     <div className="panel-heading"><div><h2>{tx(title)}</h2></div><div className="table-heading-actions">{action}<button className="button secondary" onClick={exportRows} disabled={!matching.length}><Download size={15}/> {tx('Export CSV')}</button></div></div>
-    <div className="table-tools"><label className="table-search" htmlFor={searchId}><Search size={16}/><input id={searchId} aria-label="Search records" placeholder={tx('Search records…')} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label><label className="select-control"><select aria-label={tx('Filter table status')} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}><option value="">{tx(statusOptions?'All':'All statuses')}</option>{states.map(s=><option key={s} value={s}>{tx(s)}</option>)}</select><ChevronDown size={14}/></label></div>
-    {shown.length?<div className="scroll-table" tabIndex={0} role="region" aria-label={tx('Scrollable table: {title}').replace('{title}',tx(title))}><table><thead><tr>{columns.map(c=><th className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key} aria-sort={sort.key===c.key?(sort.asc?'ascending':'descending'):'none'}><button onClick={()=>{setSort({key:c.key,asc:sort.key!==c.key||!sort.asc});setPage(0)}}>{tx(c.label)}<ChevronsUpDown size={12}/></button></th>)}</tr></thead><tbody>{shown.map(row=><tr key={row.id} tabIndex={0} onClick={row.open} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();row.open()}}} aria-label={'Open '+String(row.values[columns[0]?.key]??row.id)}>{columns.map((c,i)=>{
+    <div className="table-tools"><label className="table-search" htmlFor={searchId}><Search size={16}/><input id={searchId} aria-label="Search records" placeholder={tx('Search records…')} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label>{filters}{!hideStatus&&<label className="select-control"><select aria-label={tx('Filter table status')} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}><option value="">{tx(statusOptions?'All':'All statuses')}</option>{states.map(s=><option key={s} value={s}>{tx(s)}</option>)}</select><ChevronDown size={14}/></label>}</div>
+    {shown.length?<div className="scroll-table" tabIndex={0} role="region" aria-label={tx('Scrollable table: {title}').replace('{title}',tx(title))}><table><thead><tr>{columns.map(c=><th className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key} aria-sort={sort.key===c.key?(sort.asc?'ascending':'descending'):'none'}><button onClick={()=>{setSort({key:c.key,asc:sort.key!==c.key||!sort.asc});setPage(0)}}>{tx(c.label)}<ChevronsUpDown size={12}/></button></th>)}{showEdit&&<th className="candidate-edit-cell" scope="col">{tx('Edit')}</th>}</tr></thead><tbody>{shown.map(row=><tr key={row.id} tabIndex={0} onClick={plainFirst?undefined:row.open} onKeyDown={event=>{if(plainFirst||event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();row.open()}}} aria-label={'Open '+String(row.values[columns[0]?.key]??row.id)}>{columns.map((c,i)=>{
       const cell=row.values[c.key]??'—'
-      return <td className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key}>{i===0?<button className="record-link" onClick={e=>{e.stopPropagation();row.open()}}>{cell}<ArrowUpRight size={12}/></button>:c.status?<Badge>{String(cell)}</Badge>:c.key==='registrationId'?tx(String(cell)):cell}</td>
-    })}</tr>)}</tbody></table></div>:<Empty/>}
+      return <td className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key}>{i===0&&!plainFirst?<button className="record-link" onClick={e=>{e.stopPropagation();row.open()}}>{cell}<ArrowUpRight size={12}/></button>:c.status?<Badge>{String(cell)}</Badge>:c.key==='registrationId'?tx(String(cell)):cell}</td>
+    })}{showEdit&&<td className="candidate-edit-cell">{row.edit&&<button className="record-link" type="button" aria-label={tx('Edit {record}').replace('{record}',String(row.values.name??row.id))} onClick={event=>{event.stopPropagation();row.edit?.()}}>{tx('Edit')}</button>}</td>}</tr>)}</tbody></table></div>:<Empty title={emptyTitle}/> }
     <div className="table-footer"><span>{matching.length?integer(safe*size+1)+'–'+integer(safe*size+shown.length)+' of '+integer(matching.length):'0'} {tx('records')}</span><div><button aria-label="Previous page" className="icon-button" disabled={safe===0} onClick={()=>setPage(safe-1)}><ChevronLeft size={17}/></button><span>{total?safe+1:0} / {total}</span><button aria-label="Next page" className="icon-button" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}><ChevronRight size={17}/></button></div></div>
   </section>
 }
@@ -84,7 +84,7 @@ export function FormFooter({close,saving=false,reading=false,label='Save update'
   const {tx}=useLanguage()
   return <div className="form-footer"><button type="button" className="button secondary" onClick={close} disabled={saving}>{tx('Cancel')}</button><button type="submit" className="button primary" disabled={reading||saving}>{tx(saving?'Saving…':reading?'Reading file…':label)}</button></div>
 }
-export function ActionForm({action,store,scope,defaults,save,close}:{action:Action;store:Store;scope:Scope;defaults?:Record<string,string>;save:(s:Store)=>void;close:()=>void}){
+export function ActionForm({action,store,scope,defaults,save,close,commit,lockedCandidate=false,readOnly=false,children}:{action:Action;store:Store;scope:Scope;defaults?:Record<string,string>;save?:(s:Store)=>void;close:()=>void;commit?:(values:Record<string,string>)=>Promise<void>;lockedCandidate?:boolean;readOnly?:boolean;children?:ReactNode}){
   const {tx}=useLanguage()
   const [values,set]=useState(defaults??{})
   const {saving,error,setError,run}=useSave()
@@ -110,7 +110,7 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
   }
   const submit=(e:FormEvent)=>{
     e.preventDefault()
-    if(reading||saving)return
+    if(reading||saving||readOnly)return
     const cleaned=Object.fromEntries(fields.map(f=>[f.key,(values[f.key]??f.value??'').trim()]))
     if(fields.some(f=>!f.optional&&!cleaned[f.key])){setError('Complete all required fields.');return}
     void run(async()=>{
@@ -118,15 +118,16 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
       if(target&&!fields.find(f=>f.key==='record')?.options?.some(option=>typeof option==='string'?option===cleaned.record:option.value===cleaned.record)){
         throw new Error('Choose an available record before saving.')
       }
+      if(commit){await commit(cleaned);return}
       const allocating=action.title==='Register candidate'||action.title==='Enroll candidate'
-      save(allocating?await commitRegistration(store,cleaned,action.apply):action.apply(store,cleaned))
+      save?.(allocating?await commitRegistration(store,cleaned,action.apply):action.apply(store,cleaned))
     })
   }
-  return <form onSubmit={submit} className="action-form" aria-busy={saving}><fieldset className="action-fields" disabled={saving}><p className="form-intro">{tx('Use fictional information only. Required fields are marked with an asterisk.')}</p>{fields.map(f=>{
+  return <form onSubmit={submit} className="action-form" aria-busy={saving}><fieldset className="action-fields" disabled={saving||readOnly}><p className="form-intro">{tx('Use fictional information only. Required fields are marked with an asterisk.')}</p>{fields.map(f=>{
     const fieldId=uid+f.key, value=values[f.key]??f.value??''
     const props={id:fieldId,name:f.key,required:!f.optional,value,onChange:(e:{target:{value:string}})=>setValue(f.key,e.target.value)}
     const yesNo=f.options?.length===2&&f.options.every(x=>typeof x==='string'&&['Yes','No'].includes(x))
-    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props}><option value="">{tx(f.options.length?'Select an option':f.placeholder??'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;const day=f.key==='session'&&action.title==='Mark session / module complete'?opt.label.match(/^Day (\d+) · (.*)$/):null;return <option value={opt.value} key={opt.value}>{day?tx('Day {day}').replace('{day}',day[1])+' · '+day[2]:tx(opt.label)}</option>})}</select>
+    const control=yesNo?<div className="toggle-field" role="group" aria-label={tx(f.label)}>{f.options!.map(x=>{const option=String(x);return <button type="button" key={option} data-field={f.key} value={option} aria-pressed={value===option} onClick={()=>setValue(f.key,option)}>{tx(option)}</button>})}</div>:f.options?<select {...props} disabled={lockedCandidate&&f.key==='record'}><option value="">{tx(f.options.length?'Select an option':f.placeholder??'No eligible options')}</option>{f.options.map(x=>{const opt=typeof x==='string'?{value:x,label:x}:x;const day=f.key==='session'&&action.title==='Mark session / module complete'?opt.label.match(/^Day (\d+) · (.*)$/):null;return <option value={opt.value} key={opt.value}>{day?tx('Day {day}').replace('{day}',day[1])+' · '+day[2]:tx(opt.label)}</option>})}</select>
       :f.type==='textarea'?<textarea {...props} rows={3}/>
       :f.type==='resume'?<input id={fieldId} name={f.key} type="file" accept=".pdf,.txt,application/pdf,text/plain" required onChange={e=>setValue(f.key,e.target.files?.[0]?.name??'')}/>
       :f.type==='file'?<input id={fieldId} name={f.key} type="file" accept=".csv,text/csv" required onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setReading(true);try{if(file.size>250000)throw Error('Choose a CSV smaller than 250 KB.');setValue(f.key,await file.text())}catch(err){setValue(f.key,'');setError(err instanceof Error?err.message:'Unable to read file.')}finally{setReading(false)}}}/>
@@ -134,7 +135,7 @@ export function ActionForm({action,store,scope,defaults,save,close}:{action:Acti
     return <div className="form-field" key={f.key}>{f.section&&<h3 className="form-section-title">{tx(f.section)}</h3>}<label htmlFor={fieldId}>{tx(f.label)}{!f.optional?' *':''}</label>
       {control}
     </div>
-  })}</fieldset>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}<FormFooter close={close} saving={saving} reading={reading} label={action.saveLabel}/></form>
+  })}{children}</fieldset>{error&&<p role="alert" className="inline-error">{tx(error)}</p>}{readOnly?<div className="form-footer"><button type="button" className="button secondary" onClick={close}>{tx('Close')}</button></div>:<FormFooter close={close} saving={saving} reading={reading} label={action.saveLabel}/>}</form>
 }
 export function Panel({title,children,extra,className=''}:{title:string;description?:string;children:ReactNode;extra?:ReactNode;className?:string;commentPage?:string}){
   const {tx}=useLanguage()

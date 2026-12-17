@@ -16,13 +16,17 @@ import {FILTERS,FY,PAGES,STAGES,days,happened,mean,metrics,scoped} from './metri
 import type {Filters,Page,Scope} from './metrics'
 import {analytics,dataQuality,journeyStats,tasks} from './analytics'
 import type {Selection} from './analytics'
-import {ACTIONS,MOBILISATION_CSV_HEADER,quickAction} from './actions'
+import {ACTIONS,quickAction} from './actions'
 import type {Action} from './actions'
 import {ActionForm,BarPanel,Drawer,Empty,FormFooter,MetricCard,Panel,RetentionPanel,Table,TrendPanel,integer} from './components'
-import {BatchDetail,EmployerDetail,ParticipantDetail,QualityIntro,batchRecords,employerRecords,followupRecords,mobilisationRecords,personRecords,placementAttemptRecords} from './records'
+import {BatchDetail,EmployerDetail,ParticipantDetail,QualityIntro,batchRecords,employerRecords,followupRecords,personRecords,placementAttemptRecords} from './records'
 import type {Detail} from './records'
 import {LanguageProvider, savedMessage, translate, useLanguage} from './i18n'
 import type {Language} from './i18n'
+import {CandidateRecordForm,MobilisationTables} from './mobilisation-tables'
+import type {CandidateEditor} from './mobilisation-tables'
+import {applyRegister,readRegister,saveRegister} from './mobilisation-register'
+import type {RegisterState} from './mobilisation-register'
 
 const icons=[LayoutDashboard,UsersRound,GraduationCap,ClipboardCheck,UserCheck,BriefcaseBusiness,Building2]
 const metricIcons=[UsersRound,UserRound,Target,GraduationCap,ClipboardCheck,ShieldCheck,BriefcaseBusiness,TrendingUp]
@@ -211,35 +215,6 @@ function InlineMobilisationForms({store,scope,saveStore}:{store:Store;scope:Scop
   const action=mode==='verify'?ACTIONS.Mobilisation.find(a=>a.title==='Verify documents'):ACTIONS.Mobilisation.find(a=>a.title==='Schedule follow-up')
   return <Panel title={numbered('Mobilisation',11,'Candidate updates')} className="inline-actions"><div className="inline-action-tabs"><button className="button secondary" aria-pressed={mode==='verify'} onClick={()=>setMode('verify')}>Document verification</button><button className="button secondary" aria-pressed={mode==='follow'} onClick={()=>setMode('follow')}>Follow-up</button></div>{mode&&action?<ActionForm action={action} store={store} scope={scope} close={()=>setMode(null)} save={next=>{saveStore(next,action.title);setMode(null)}}/>:<p>Select an update type to work in-page.</p>}</Panel>
 }
-function MobilisationTables({scope,store,open,start,notify,canEdit}:{scope:Scope;store:Store;open:(detail:Detail)=>void;start:(action:Action,defaults?:Record<string,string>)=>void;notify:(s:string)=>void;canEdit:boolean}){
-  const {tx}=useLanguage()
-  const [mobiliser,setMobiliser]=useState('')
-  const [monthFilter,setMonthFilter]=useState('')
-  const [candidate,setCandidate]=useState('')
-  const months=[...new Set(scope.people.map(p=>p.contacted.slice(0,7)))].sort().reverse()
-  const people=scope.people.filter(p=>(!mobiliser||p.mobiliser===mobiliser)&&(!monthFilter||p.contacted.startsWith(monthFilter))&&(!candidate.trim()||(p.name+' '+p.candidateId).toLowerCase().includes(candidate.trim().toLowerCase())))
-  const download=()=>{
-    const csv=MOBILISATION_CSV_HEADER.join(',')+'\r\nDEMO-001,Demo Candidate,9000000000,2026-11-01,Secondary,'
-    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
-    const link=document.createElement('a');link.href=url;link.download='vnf-monthly-mobilisation-template.csv';link.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000)
-    notify('Monthly mobilisation template downloaded.')
-  }
-  const findAction=(title:string)=>ACTIONS.Mobilisation.find(action=>action.title===title)!
-  return <>
-    <div className="record-filters">
-      <label>{tx('Mobiliser')}<select value={mobiliser} onChange={e=>setMobiliser(e.target.value)}><option value="">{tx('All mobilisers')}</option>{MOBILISERS.map(m=><option key={m}>{m}</option>)}</select></label>
-      <label>{tx('Month')}<select value={monthFilter} onChange={e=>setMonthFilter(e.target.value)}><option value="">{tx('All months')}</option>{months.map(m=><option value={m} key={m}>{niceMonth(m+'-01')}</option>)}</select></label>
-      <label>{tx('Candidate name or ID')}<input value={candidate} onChange={e=>setCandidate(e.target.value)} placeholder={tx('Search candidate')}/></label>
-    </div>
-    <Table title={numbered('Mobilisation',10,'Candidates')} {...mobilisationRecords(people,scope,store,open)} notify={notify} statusOptions={['Mobilised','Registered']} action={canEdit?<div className="page-actions">
-      <button className="button secondary" onClick={()=>start(findAction('Add candidate'))}><Plus size={15}/> {tx('Add candidate')}</button>
-      <button className="button secondary" onClick={()=>start(findAction('Register candidate'))}>{tx('Add/Edit registration')}</button>
-      <button className="button primary" onClick={()=>start(findAction('Upload target list'))}>{tx('Import mobilisation list')}</button>
-      <button className="button secondary" onClick={download}><Download size={15}/> {tx('Download monthly template')}</button>
-    </div>:undefined}/>
-  </>
-}
 function ReadinessByBatch({scope}:{scope:Scope}){
   return <Panel title={numbered('Employment Readiness',7,'Readiness by batch')}><div className="scroll-table"><table><thead><tr><th>Batch</th><th>Centre</th><th>Facilitator / Person in Charge</th><th>Due candidates</th><th>Placement-ready</th></tr></thead><tbody>{scope.batches.map(batch=>{const people=scope.people.filter(p=>p.batch===batch.id&&happened(p.trained,scope.at));const ready=people.filter(p=>happened(p.ready,scope.at));return <tr key={batch.id}><td><strong>{batch.id}</strong></td><td>{batch.centre}</td><td>{people[0]?.mobiliser||'To be assigned'}</td><td>{people.length}</td><td>{ready.length} ({people.length?Math.round(100*ready.length/people.length):0}%)</td></tr>})}</tbody></table></div></Panel>
 }
@@ -247,10 +222,15 @@ function MoreInsights({title='More insights',children}:{title?:string;detail:str
   const {tx}=useLanguage()
   return <details className="more-insights"><summary><span><strong>{tx(title)}</strong></span><span>{tx('View')} <ChevronDown size={16}/></span></summary><div className="more-insights-content">{children}</div></details>
 }
-type Overlay={kind:'attendance';batch?:string}|{kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
+type Overlay={kind:'candidate-record';editor:CandidateEditor}|{kind:'attendance';batch?:string}|{kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
 const actionDescription:Partial<Record<Page,string>>={Mobilisation:'Candidate mobilisation and registration records',Training:'Batches',Assessment:'Candidate assessments','Employment Readiness':'Candidate readiness','Placement & Retention':'Placement and follow-up records',Employers:'Employer pipeline'}
 function Dashboard(){
-  const [store,setStore]=useState(seed)
+  const [initialRegister]=useState(()=>{
+    try{return {records:readRegister(),error:false}}
+    catch{return {records:{} as RegisterState,error:true}}
+  })
+  const [register,setRegister]=useState(initialRegister.records)
+  const [store,setStore]=useState(()=>applyRegister(seed(),initialRegister.records))
   const [page,setPage]=useState<Page>(pageFromHash)
   const [role,setRole]=useState<Role>('Leadership')
   const [language,setLanguage]=useState<Language>('en')
@@ -345,7 +325,20 @@ function Dashboard(){
     if(!currentOverlay)return null
     const item=currentOverlay
     let title='', subtitle='FICTIONAL DEMONSTRATION DATA', body:ReactNode=null
-    if(item.kind==='attendance'){
+    if(item.kind==='candidate-record'){
+      const {editor}=item
+      title=editor.kind==='add'?'Add candidate':editor.kind==='import'?'Import mobilisation list':editor.kind==='register'?'Register candidate':editor.kind==='edit-registration'?'Edit registration':'Edit mobilisation record'
+      body=<CandidateRecordForm editor={editor} store={store} scope={scope} register={register} readOnly={!canEditPage('Mobilisation')} close={close} save={async command=>{
+        const next=await saveRegister(store,register,command)
+        setStore(next.store)
+        setRegister(next.register)
+        close()
+        requestAnimationFrame(()=>{
+          if(command.kind==='edit-mobilisation'||command.kind==='edit-registration')notify('Candidate record updated successfully')
+          else notify(command.kind==='add'?'Add candidate':command.kind==='import'?'Upload target list':'Register candidate',true)
+        })
+      }}/>
+    }else if(item.kind==='attendance'){
       title='Take attendance'
       body=<AttendanceForm store={store} batches={item.batch?store.batches.filter(batch=>batch.id===item.batch):scope.batches} initialBatch={item.batch} close={close} save={(next,message)=>{setStore(next);close();requestAnimationFrame(()=>notify(message))}}/>
     }else if(item.kind==='form'){
@@ -375,7 +368,7 @@ function Dashboard(){
     }
     if(!body)body=<Empty title="Record unavailable" detail="Return to the records and choose another item."/>
     const key=item.kind+(item.kind==='detail'?item.detail.id:item.kind==='form'?item.action.title:item.kind==='task'||item.kind==='quality'?item.name:'')
-    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
+    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'||item.kind==='candidate-record'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
   }
   return <LanguageProvider value={{language,tx}}><>
     <Sidebar page={page} go={go} open={mobile} close={()=>setMobile(false)} about={()=>{push({kind:'about'});setMobile(false)}} tx={tx} collapsed={navCollapsed} toggle={()=>setNavCollapsed(value=>!value)}/>
@@ -406,7 +399,7 @@ function Dashboard(){
           <MoreInsights title={tx('More candidate profile')} detail={tx('District and education views')}><div className="chart-grid">{charts.slice(4).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,8+i,spec.title)}} select={chartSelect} page={page}/>)}</div></MoreInsights>
           <TrendPanel title={numbered(page,10,'Monthly program activity')} scope={scope} select={chartSelect} page={page}/>
           <div className="chart-grid">{charts.slice(0,2).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,11+i,spec.title)}} select={chartSelect} page={page}/>)}</div>
-        </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={scope} store={store} open={openDetail} start={start} notify={notify} canEdit={canEdit}/></>
+        </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={scope} store={store} register={register} open={editor=>push({kind:'candidate-record',editor})} notify={notify} canEdit={canEdit} storageError={initialRegister.error}/></>
         :page==='Training'?<><TrainingSummary scope={scope}/><AttendanceByDay scope={scope}/><TrainingOperations scope={scope} start={start} openAttendance={()=>push({kind:'attendance'})} canEdit={canEdit}/><Table title={numbered(page,8,'Batches and enrollment')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
         :page==='Assessment'?<><div className="chart-grid">{numberedCharts.slice(0,4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><div className="chart-grid">{numberedCharts.slice(4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div>{canEdit&&<AssessmentBatchEntry scope={scope} store={store} saveStore={saveStore}/>}<Table title={numbered(page,12,'Batches')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
         :page==='Employment Readiness'?<><div className="chart-grid"><BarPanel spec={{...charts[0],title:numbered(page,5,charts[0].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[2],title:numbered(page,6,charts[2].title),primary:'Placement-ready',second:'Due candidates'}} select={chartSelect} page={page}/><BarPanel spec={{...charts[3],title:numbered(page,7,charts[3].title)}} select={chartSelect} page={page}/></div><div className="readiness-quick"><strong>Quick filters</strong>{[['profile','Incomplete profiles'],['documents','Unverified documents'],['resume','Missing resumes']].map(([key,label])=><button key={key} aria-pressed={readinessFilter===key} onClick={()=>setReadinessFilter(readinessFilter===key?'':key)}>{label}</button>)}</div><Table title={numbered(page,8,'Candidate readiness')} {...personRecords(readinessPeople,scope,store,openDetail,page)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(ACTIONS['Employment Readiness'].find(a=>a.title==='Update candidate readiness')!)}><Plus size={15}/> {tx('Update candidate readiness')}</button>:undefined}/></>
