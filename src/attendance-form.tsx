@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import type {FormEvent} from 'react'
-import type {AttendanceMark,Batch,Store} from './data'
+import type {AttendanceMark,AttendanceSheet,Batch,Store} from './data'
 import {DROPOUT} from './data'
 import {FormFooter} from './components'
 import {useLanguage} from './i18n'
@@ -10,13 +10,13 @@ import {attendanceDraft,localToday,previousDropout,rosterFor,saveAttendance} fro
 const marksByStatus={P:'Present',A:'Absent',D:'Dropout'} as const
 const statusKeys=['P','A','D'] as const
 
-export function AttendanceForm({store,batches,initialBatch='',close,save}:{store:Store;batches:Batch[];initialBatch?:string;close:()=>void;save:(next:Store,message:string)=>void}){
+export function AttendanceForm({store,batches,initialBatch='',initialSheet,close,save,commit}:{store:Store;batches:Batch[];initialBatch?:string;initialSheet?:AttendanceSheet;close:()=>void;save?:(next:Store,message:string)=>void;commit?:(batch:string,sheet:AttendanceSheet,message:string)=>Promise<void>}){
   const {tx}=useLanguage()
   const {saving,error,setError,run}=useSave()
   const [batchId,setBatchId]=useState(initialBatch)
-  const [selectedDay,setSelectedDay]=useState('')
-  const [date,setDate]=useState(localToday)
-  const [marks,setMarks]=useState<Record<string,AttendanceMark>>({})
+  const [selectedDay,setSelectedDay]=useState(initialSheet?initialSheet.day===null?'holiday':String(initialSheet.day):'')
+  const [date,setDate]=useState(()=>initialSheet?.date??localToday())
+  const [marks,setMarks]=useState<Record<string,AttendanceMark>>(()=>initialSheet?.day?attendanceDraft(batches.find(batch=>batch.id===initialBatch)!,initialSheet.day,rosterFor(store,initialBatch)).marks:{})
   const [submitted,setSubmitted]=useState(false)
   const batch=batches.find(item=>item.id===batchId)
   const trainingDay=selectedDay&&selectedDay!=='holiday'?Number(selectedDay):null
@@ -49,19 +49,20 @@ export function AttendanceForm({store,batches,initialBatch='',close,save}:{store
     event.preventDefault()
     setSubmitted(true)
     if(!batch||!selectedDay){setError('Choose a batch and training day.');return}
-    void run(()=>{
-      const next=saveAttendance(store,batch.id,{day:trainingDay,date,marks})
+    void run(async()=>{
+      const sheet={day:trainingDay,date,marks}
       const message=trainingDay
         ? tx('Attendance saved for {batch}, Day {day}').replace('{batch}',batch.id).replace('{day}',String(trainingDay))
         : tx('Holiday saved for {batch}, {date}').replace('{batch}',batch.id).replace('{date}',date)
-      save(next,message)
+      if(commit)await commit(batch.id,sheet,message)
+      else save?.(saveAttendance(store,batch.id,sheet),message)
     })
   }
   return <form className="action-form" onSubmit={submit} aria-busy={saving}>
     <fieldset className="action-fields" disabled={saving}>
-      <label className="form-field">{tx('Batch ID')} *<select required name="batch" value={batchId} onChange={event=>load(event.target.value,'')}><option value="">{tx('Select an option')}</option>{batches.map(item=><option key={item.id} value={item.id}>{item.id} · {tx(item.centre)}</option>)}</select></label>
-      <label className="form-field">{tx('Training day')} *<select required name="trainingDay" value={selectedDay} onChange={event=>load(batchId,event.target.value)}><option value="">{tx(batch?'Select an option':'Select a batch first')}</option>{Array.from({length:45},(_,i)=><option key={i+1} value={i+1}>{tx('Day {day}').replace('{day}',String(i+1))}</option>)}<option value="holiday">{tx('Holiday')}</option></select></label>
-      <label className="form-field">{tx('Date')} *<input required name="date" type="date" value={date} max={localToday()} onChange={event=>{setDate(event.target.value);setError('')}}/></label>
+      <label className="form-field">{tx('Batch ID')} *<select required disabled={Boolean(initialSheet)} name="batch" value={batchId} onChange={event=>load(event.target.value,'')}><option value="">{tx('Select an option')}</option>{batches.map(item=><option key={item.id} value={item.id}>{item.id} · {tx(item.centre)}</option>)}</select></label>
+      <label className="form-field">{tx('Training day')} *<select required disabled={Boolean(initialSheet)} name="trainingDay" value={selectedDay} onChange={event=>load(batchId,event.target.value)}><option value="">{tx(batch?'Select an option':'Select a batch first')}</option>{Array.from({length:45},(_,i)=><option key={i+1} value={i+1}>{tx('Day {day}').replace('{day}',String(i+1))}</option>)}<option value="holiday">{tx('Holiday')}</option></select></label>
+      <label className="form-field">{tx('Date')} *<input required readOnly={initialSheet?.day===null} name="date" type="date" value={date} max={localToday()} onChange={event=>{setDate(event.target.value);setError('')}}/></label>
       {batch&&trainingDay&&<section className="attendance-roster">
         <p>{tx('P = Present, A = Absent, D = Dropout')}</p>
         {!roster.length&&<p>{tx('This batch has no enrolled candidates.')}</p>}

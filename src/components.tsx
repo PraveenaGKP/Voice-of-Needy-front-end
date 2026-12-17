@@ -37,7 +37,7 @@ export function MetricCard({m,icon,colour,onClick,simple=false,targetTotal}:{m:M
 }
 export type RecordRow={edit?:()=>void;sortValues?:Record<string,string|number>;id:string;status:string;values:Record<string,string|number>;open:()=>void}
 export type Column={key:string;label:string;status?:boolean}
-export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,filters}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;filters?:ReactNode}){
+export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,staticRows=false,filters}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;staticRows?:boolean;filters?:ReactNode}){
   const {tx}=useLanguage()
   const [search,setSearch]=useState('')
   const [filter,setFilter]=useState('')
@@ -63,10 +63,10 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
     const link=document.createElement('a');link.href=url; link.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-demo.csv'; link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000);notify(tx('Exported {count} fictional records.').replace('{count}',integer(matching.length)))
   }
-  return <section className={'panel table-panel '+(compact?'compact':'')} aria-label={tx(title)}>
+  return <section className={'panel table-panel '+(compact?'compact':'')+(staticRows?' static-record-rows':'')} aria-label={tx(title)}>
     <div className="panel-heading"><div><h2>{tx(title)}</h2></div><div className="table-heading-actions">{action}<button className="button secondary" onClick={exportRows} disabled={!matching.length}><Download size={15}/> {tx('Export CSV')}</button></div></div>
     <div className="table-tools"><label className="table-search" htmlFor={searchId}><Search size={16}/><input id={searchId} aria-label="Search records" placeholder={tx('Search records…')} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label>{filters}{!hideStatus&&<label className="select-control"><select aria-label={tx('Filter table status')} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}><option value="">{tx(statusOptions?'All':'All statuses')}</option>{states.map(s=><option key={s} value={s}>{tx(s)}</option>)}</select><ChevronDown size={14}/></label>}</div>
-    {shown.length?<div className="scroll-table" tabIndex={0} role="region" aria-label={tx('Scrollable table: {title}').replace('{title}',tx(title))}><table><thead><tr>{columns.map(c=><th className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key} aria-sort={sort.key===c.key?(sort.asc?'ascending':'descending'):'none'}><button onClick={()=>{setSort({key:c.key,asc:sort.key!==c.key||!sort.asc});setPage(0)}}>{tx(c.label)}<ChevronsUpDown size={12}/></button></th>)}{showEdit&&<th className="candidate-edit-cell" scope="col">{tx('Edit')}</th>}</tr></thead><tbody>{shown.map(row=><tr key={row.id} tabIndex={0} onClick={plainFirst?undefined:row.open} onKeyDown={event=>{if(plainFirst||event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();row.open()}}} aria-label={'Open '+String(row.values[columns[0]?.key]??row.id)}>{columns.map((c,i)=>{
+    {shown.length?<div className="scroll-table" tabIndex={0} role="region" aria-label={tx('Scrollable table: {title}').replace('{title}',tx(title))}><table><thead><tr>{columns.map(c=><th className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key} aria-sort={sort.key===c.key?(sort.asc?'ascending':'descending'):'none'}><button onClick={()=>{setSort({key:c.key,asc:sort.key!==c.key||!sort.asc});setPage(0)}}>{tx(c.label)}<ChevronsUpDown size={12}/></button></th>)}{showEdit&&<th className="candidate-edit-cell" scope="col">{tx('Edit')}</th>}</tr></thead><tbody>{shown.map(row=><tr key={row.id} tabIndex={staticRows?undefined:0} onClick={plainFirst?undefined:row.open} onKeyDown={event=>{if(plainFirst||event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();row.open()}}} aria-label={staticRows?undefined:'Open '+String(row.values[columns[0]?.key]??row.id)}>{columns.map((c,i)=>{
       const cell=row.values[c.key]??'—'
       return <td className={numericColumns.has(c.key)?'numeric-cell':undefined} key={c.key}>{i===0&&!plainFirst?<button className="record-link" onClick={e=>{e.stopPropagation();row.open()}}>{cell}<ArrowUpRight size={12}/></button>:c.status?<Badge>{String(cell)}</Badge>:c.key==='registrationId'?tx(String(cell)):cell}</td>
     })}{showEdit&&<td className="candidate-edit-cell">{row.edit&&<button className="record-link" type="button" aria-label={tx('Edit {record}').replace('{record}',String(row.values.name??row.id))} onClick={event=>{event.stopPropagation();row.edit?.()}}>{tx('Edit')}</button>}</td>}</tr>)}</tbody></table></div>:<Empty title={emptyTitle}/> }
@@ -95,6 +95,7 @@ export function ActionForm({action,store,scope,defaults,save,close,commit,locked
     set(current=>{
       const next={...current,[key]:value}
       if(key==='employer'||key==='record')delete next.vacancy
+      if(commit&&key==='placementEmployer')delete next.placementVacancy
       if(key==='record'){
         delete next.session
         if(action.title==='Register candidate'){delete next.centre;delete next.batch;delete next.date}

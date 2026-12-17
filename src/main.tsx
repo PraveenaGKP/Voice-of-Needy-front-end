@@ -16,7 +16,7 @@ import {FILTERS,FY,PAGES,STAGES,days,happened,mean,metrics,scoped} from './metri
 import type {Filters,Page,Scope} from './metrics'
 import {analytics,dataQuality,journeyStats,tasks} from './analytics'
 import type {Selection} from './analytics'
-import {ACTIONS,quickAction} from './actions'
+import {ACTIONS,formFields,quickAction} from './actions'
 import type {Action} from './actions'
 import {ActionForm,BarPanel,Drawer,Empty,FormFooter,MetricCard,Panel,RetentionPanel,Table,TrendPanel,integer} from './components'
 import {BatchDetail,EmployerDetail,ParticipantDetail,QualityIntro,batchRecords,employerRecords,followupRecords,personRecords,placementAttemptRecords} from './records'
@@ -27,6 +27,12 @@ import {CandidateRecordForm,MobilisationTables} from './mobilisation-tables'
 import type {CandidateEditor} from './mobilisation-tables'
 import {applyRegister,readRegister,saveRegister} from './mobilisation-register'
 import type {RegisterState} from './mobilisation-register'
+import type {RecordRow} from './components'
+import {WorkflowRegisterTable} from './workflow-register-table'
+import {EmployerEditForm} from './employer-workflow'
+import {applyWorkflowPatches,loadSavedDetails,loadWorkflow,saveWorkflow,workflowPages} from './workflow-register'
+import type {RecordRef,RegisterEntry,SavedDetails,WorkflowChange,WorkflowKind,WorkflowPage} from './workflow-register'
+import {applyAttendanceWorkflow,applyWorkflowForm,attendanceFor,followupRef,openWorkflowForm,workflowAction} from './workflow-operations'
 
 const icons=[LayoutDashboard,UsersRound,GraduationCap,ClipboardCheck,UserCheck,BriefcaseBusiness,Building2]
 const metricIcons=[UsersRound,UserRound,Target,GraduationCap,ClipboardCheck,ShieldCheck,BriefcaseBusiness,TrendingUp]
@@ -164,11 +170,11 @@ function ProfileInstrument({scope,start,canEdit}:{scope:Scope;start:(action:Acti
     <div><strong>{complete}</strong><span>profiles completed in the current scope</span></div><p>The preview captures core personal, livelihood, trainer-observation and support sections. The final 62 questions can be inserted when approved.</p>{canEdit&&action&&<button className="button primary" onClick={()=>start(action)}>Create / update profile</button>}
   </Panel>
 }
-function TrainingSummary({scope}:{scope:Scope}){
+function TrainingSummary({scope,action}:{scope:Scope;action?:ReactNode}){
   const active=scope.batches.filter(batch=>batch.start<=scope.at&&batch.end>=scope.at)
-  return <Panel title={numbered('Training',5,'Session completion by active batch')} className="training-summary"><div className="scroll-table"><table><thead><tr><th>Batch</th><th>Overall</th>{MODULES.map(module=><th key={module}>{module}</th>)}</tr></thead><tbody>{active.map(batch=>{const completed=batch.sessions.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <tr key={batch.id}><td><strong>{batch.id}</strong></td><td>{batch.sessions.length?Math.round(100*completed.length/batch.sessions.length):0}%</td>{MODULES.map(module=>{const planned=batch.sessions.filter(session=>session.module===module);const done=planned.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <td key={module}>{planned.length?Math.round(100*done.length/planned.length):0}%</td>})}</tr>})}</tbody></table></div></Panel>
+  return <Panel title={numbered('Training',5,'Session completion by active batch')} className="training-summary" extra={action}><div className="scroll-table"><table><thead><tr><th>Batch</th><th>Overall</th>{MODULES.map(module=><th key={module}>{module}</th>)}</tr></thead><tbody>{active.map(batch=>{const completed=batch.sessions.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <tr key={batch.id}><td><strong>{batch.id}</strong></td><td>{batch.sessions.length?Math.round(100*completed.length/batch.sessions.length):0}%</td>{MODULES.map(module=>{const planned=batch.sessions.filter(session=>session.module===module);const done=planned.filter(session=>session.status==='Completed'&&session.date<=scope.at);return <td key={module}>{planned.length?Math.round(100*done.length/planned.length):0}%</td>})}</tr>})}</tbody></table></div></Panel>
 }
-function AttendanceByDay({scope}:{scope:Scope}){
+function AttendanceByDay({scope,action}:{scope:Scope;action?:ReactNode}){
   const {tx}=useLanguage()
   const active=scope.batches.filter(batch=>batch.start<=scope.at&&batch.end>=scope.at)
   const visible=active.length?active:scope.batches
@@ -180,16 +186,14 @@ function AttendanceByDay({scope}:{scope:Scope}){
   const data=Array.from({length:9},(_,index)=>({week:tx('Week {week}').replace('{week}',String(index+1)),...Object.fromEntries(cohorts.map(key=>[key,rate(key,index*5+1,index*5+5)]))}))
   const showRate=(value:number|null)=>value===null?'—':Math.round(value)+'%'
   const colours=['#009fe3','#f75ca8','#006a9d','#a92d6b','#56c9f2']
-  return <Panel title={numbered('Training',6,'Weekly attendance by batch')} className="attendance-days"><div className="chart-frame wide-chart"><ResponsiveContainer width="100%" height={300} minWidth={720}><BarChart data={data} margin={{top:10,right:18,left:-6,bottom:10}}><CartesianGrid vertical={false} stroke="#dff4fc"/><XAxis dataKey="week" tick={{fontSize:14,fill:'#3c6174'}}/><YAxis domain={[0,100]} tickFormatter={value=>value+'%'} tick={{fontSize:14,fill:'#3c6174'}}/><Tooltip formatter={value=>Math.round(Number(value))+'%'}/><Legend/>{cohorts.map((key,index)=><Bar key={key} dataKey={key} fill={colours[index%colours.length]} radius={[4,4,0,0]} maxBarSize={22} isAnimationActive={false}/>)}</BarChart></ResponsiveContainer></div><details className="attendance-details"><summary>View daily attendance table</summary><div className="scroll-table"><table><thead><tr><th>Training day</th><th>Overall</th>{visible.map(b=><th key={b.id}>{b.id}</th>)}</tr></thead><tbody>{daily.map(row=><tr key={row.day}><td>{tx('Day {day}').replace('{day}',String(row.day))}</td><td>{showRate(row.rates.Overall)}</td>{visible.map(b=><td key={b.id}>{showRate(row.rates[b.id])}</td>)}</tr>)}</tbody></table></div></details></Panel>
+  return <Panel title={numbered('Training',6,'Weekly attendance by batch')} className="attendance-days" extra={action}><div className="chart-frame wide-chart"><ResponsiveContainer width="100%" height={300} minWidth={720}><BarChart data={data} margin={{top:10,right:18,left:-6,bottom:10}}><CartesianGrid vertical={false} stroke="#dff4fc"/><XAxis dataKey="week" tick={{fontSize:14,fill:'#3c6174'}}/><YAxis domain={[0,100]} tickFormatter={value=>value+'%'} tick={{fontSize:14,fill:'#3c6174'}}/><Tooltip formatter={value=>Math.round(Number(value))+'%'}/><Legend/>{cohorts.map((key,index)=><Bar key={key} dataKey={key} fill={colours[index%colours.length]} radius={[4,4,0,0]} maxBarSize={22} isAnimationActive={false}/>)}</BarChart></ResponsiveContainer></div><details className="attendance-details"><summary>View daily attendance table</summary><div className="scroll-table"><table><thead><tr><th>Training day</th><th>Overall</th>{visible.map(b=><th key={b.id}>{b.id}</th>)}</tr></thead><tbody>{daily.map(row=><tr key={row.day}><td>{tx('Day {day}').replace('{day}',String(row.day))}</td><td>{showRate(row.rates.Overall)}</td>{visible.map(b=><td key={b.id}>{showRate(row.rates[b.id])}</td>)}</tr>)}</tbody></table></div></details></Panel>
 }
-function TrainingOperations({scope,start,openAttendance,canEdit}:{scope:Scope;start:(action:Action)=>void;openAttendance:()=>void;canEdit:boolean}){
-  const {tx}=useLanguage()
+function TrainingOperations({scope}:{scope:Scope}){
   const [page,setPage]=useState(0)
   const dropout=scope.people.filter(p=>droppedOutAt(p,scope.at))
   const reasons=[...new Set(dropout.map(p=>p.dropoutReason))].map(reason=>({reason:reason||'Missing data',count:dropout.filter(p=>p.dropoutReason===reason).length})).sort((a,b)=>b.count-a.count).slice(0,3)
-  const complete=ACTIONS.Training.find(a=>a.title==='Mark session / module complete')!
   const pageSize=5,total=Math.max(1,Math.ceil(scope.batches.length/pageSize)),safe=Math.min(page,total-1),shown=scope.batches.slice(safe*pageSize,(safe+1)*pageSize)
-  return <Panel title={numbered('Training',7,'Dropouts and training updates')} className="training-operations"><div className="training-ops-grid"><div><h3>Dropouts by batch</h3>{shown.map(b=>{const count=dropout.filter(p=>p.batch===b.id).length;return <div className="ops-row" key={b.id}><span>{b.id}</span><strong>{count}</strong></div>})}<div className="ops-pagination"><span>{scope.batches.length?`${safe*pageSize+1}–${Math.min((safe+1)*pageSize,scope.batches.length)} of ${scope.batches.length}`:'0'} batches</span><div><button className="button secondary" disabled={safe===0} onClick={()=>setPage(safe-1)}>Previous</button><span>{safe+1} / {total}</span><button className="button secondary" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}>Next</button></div></div></div><div><h3>Top dropout reasons</h3>{reasons.map(r=><div className="ops-row" key={r.reason}><span>{r.reason}</span><strong>{r.count}</strong></div>)}</div></div>{canEdit&&<div className="trainer-actions"><div><strong>{tx('Trainer updates')}</strong><span>{tx('Attendance and session or module completion')}</span></div><div><button className="button secondary" onClick={openAttendance}>{tx('Take attendance')}</button><button className="button primary" onClick={()=>start(complete)}>{tx(complete.title)}</button></div></div>}</Panel>
+  return <Panel title={numbered('Training',7,'Dropouts and training updates')} className="training-operations"><div className="training-ops-grid"><div><h3>Dropouts by batch</h3>{shown.map(b=>{const count=dropout.filter(p=>p.batch===b.id).length;return <div className="ops-row" key={b.id}><span>{b.id}</span><strong>{count}</strong></div>})}<div className="ops-pagination"><span>{scope.batches.length?`${safe*pageSize+1}–${Math.min((safe+1)*pageSize,scope.batches.length)} of ${scope.batches.length}`:'0'} batches</span><div><button className="button secondary" disabled={safe===0} onClick={()=>setPage(safe-1)}>Previous</button><span>{safe+1} / {total}</span><button className="button secondary" disabled={safe+1>=total} onClick={()=>setPage(safe+1)}>Next</button></div></div></div><div><h3>Top dropout reasons</h3>{reasons.map(r=><div className="ops-row" key={r.reason}><span>{r.reason}</span><strong>{r.count}</strong></div>)}</div></div></Panel>
 }
 function AssessmentBatchEntry({scope,store,saveStore}:{scope:Scope;store:Store;saveStore:(s:Store,item:string)=>void}){
   const {tx}=useLanguage()
@@ -222,7 +226,7 @@ function MoreInsights({title='More insights',children}:{title?:string;detail:str
   const {tx}=useLanguage()
   return <details className="more-insights"><summary><span><strong>{tx(title)}</strong></span><span>{tx('View')} <ChevronDown size={16}/></span></summary><div className="more-insights-content">{children}</div></details>
 }
-type Overlay={kind:'candidate-record';editor:CandidateEditor}|{kind:'attendance';batch?:string}|{kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
+type Overlay={kind:'workflow';workflow:WorkflowKind;ref?:RecordRef;saved?:SavedDetails;source?:RegisterEntry}|{kind:'candidate-record';editor:CandidateEditor}|{kind:'attendance';batch?:string}|{kind:'detail';detail:Detail}|{kind:'form';action:Action;defaults?:Record<string,string>}|{kind:'metric';index:number}|{kind:'task';name:string}|{kind:'quality';name:string}|{kind:'queue'|'about'|'report'}
 const actionDescription:Partial<Record<Page,string>>={Mobilisation:'Candidate mobilisation and registration records',Training:'Batches',Assessment:'Candidate assessments','Employment Readiness':'Candidate readiness','Placement & Retention':'Placement and follow-up records',Employers:'Employer pipeline'}
 function Dashboard(){
   const [initialRegister]=useState(()=>{
@@ -231,6 +235,15 @@ function Dashboard(){
   })
   const [register,setRegister]=useState(initialRegister.records)
   const [store,setStore]=useState(()=>applyRegister(seed(),initialRegister.records))
+  const [workflowRevision,setWorkflowRevision]=useState<number|null>(null)
+  const workflowOpen=useRef(0)
+  useEffect(()=>{
+    let active=true
+    loadWorkflow().then(({patches,revision})=>{
+      if(active){setStore(current=>applyWorkflowPatches(current,patches));setWorkflowRevision(revision)}
+    }).catch(()=>{if(active)setWorkflowRevision(-1)})
+    return ()=>{active=false}
+  },[])
   const [page,setPage]=useState<Page>(pageFromHash)
   const [role,setRole]=useState<Role>('Leadership')
   const [language,setLanguage]=useState<Language>('en')
@@ -248,6 +261,7 @@ function Dashboard(){
   useEffect(()=>{document.documentElement.lang=language},[language])
   const canEditPage=(target:Page)=>!assessmentBlocked(target)&&canRoleEdit(role,target)
   const canEdit=canEditPage(page)
+  useEffect(()=>{workflowOpen.current++},[page,role])
   const currentOverlay=overlay.at(-1)
   const push=(x:Overlay)=>setOverlay(a=>[...a,x])
   const close=()=>setOverlay(a=>a.slice(0,-1))
@@ -316,8 +330,40 @@ function Dashboard(){
   const updateFilters=(next:Filters)=>setFilters(next)
   const chartSelect=(_next:Selection)=>{}
   const readinessPeople=scope.people.filter(p=>happened(p.trained,scope.at)).filter(p=>readinessFilter==='profile'?!happened(p.checks['Individual profile']??'',scope.at):readinessFilter==='documents'?!happened(p.checks['Documents verified']??'',scope.at):readinessFilter==='resume'?!happened(p.checks['Current resume']??'',scope.at):readinessFilter==='ready'?!happened(p.ready,scope.at):true)
-  const recordScope=page==='Employment Readiness'?readinessPeople:scope.people.filter(p=>page==='Assessment'?happened(p.enrolled,scope.at):page==='Placement & Retention'?happened(p.ready,scope.at)||Boolean(p.joining):true)
-  const workspace=page==='Training'?batchRecords(scope.batches,scope,openDetail):page==='Employers'?employerRecords(scope.employers,scope,openDetail):page==='Placement & Retention'?placementAttemptRecords(scope,store,openDetail):personRecords(recordScope,scope,store,openDetail,page)
+  const startWorkflow=async (workflow:WorkflowKind,ref?:RecordRef,source?:RegisterEntry)=>{
+    if(!canEditPage(workflowPages[workflow]))return
+    const request=++workflowOpen.current
+    setActionMenu(false)
+    try{
+      if(workflowRevision===null||workflowRevision<0)throw Error('The register could not be opened.')
+      const saved=ref&&workflow!=='attendance'&&workflow!=='employer'?await loadSavedDetails(ref):undefined
+      if(request===workflowOpen.current)push({kind:'workflow',workflow,ref,saved,source})
+    }catch(error){if(request===workflowOpen.current)notify(error instanceof Error?error.message:'The register could not be opened.')}
+  }
+  const editRows=<T extends {rows:RecordRow[]}>(table:T,workflow:WorkflowKind,recordId:(row:RecordRow)=>string=row=>row.id):T=>({
+    ...table,rows:table.rows.map(row=>({...row,edit:canEdit?()=>{
+      const ref=workflow==='followup'?followupRef(store,row.id):{kind:workflow,id:recordId(row)}
+      void startWorkflow(workflow,ref)
+    }:undefined})),
+  })
+  const employerColumns=['id','name','location','status','roles','vacancies','engagement','next']
+  const employersForPage=()=>{
+    const table=employerRecords(scope.employers,scope,openDetail)
+    return editRows({...table,columns:employerColumns.map(key=>{
+      const column=table.columns.find(item=>item.key===key)!
+      return key==='status'?{...column,label:'Status'}:column
+    })},'employer')
+  }
+  const registerFor=(target:WorkflowPage)=><WorkflowRegisterTable key={target} page={target} revision={workflowRevision??0} canEdit={canEdit} notify={notify}
+    open={entry=>void startWorkflow(entry.record.kind,entry.record,entry)}/>
+  const saveWorkflowForm=async (update:(current:Store)=>WorkflowChange,message:string,source?:RegisterEntry,savedTitle=false)=>{
+    if(workflowRevision===null||workflowRevision<0)throw Error('The register could not be opened.')
+    const next=await saveWorkflow(store,workflowRevision,update,source)
+    setStore(next.store)
+    setWorkflowRevision(next.revision)
+    close()
+    requestAnimationFrame(()=>notify(message,savedTitle))
+  }
   const showWorkspace=()=>setTab('records')
   const showTask=(name:string)=>push({kind:'task',name})
   const participantTable=(name:string,people:Scope['people'],display:Page='Overview',milestone?:Milestone)=><Table title={name} {...personRecords(people,scope,store,openDetail,display,milestone)} compact notify={notify}/>
@@ -325,7 +371,28 @@ function Dashboard(){
     if(!currentOverlay)return null
     const item=currentOverlay
     let title='', subtitle='FICTIONAL DEMONSTRATION DATA', body:ReactNode=null
-    if(item.kind==='candidate-record'){
+    if(item.kind==='workflow'){
+      const {workflow,ref,saved,source}=item
+      if(workflow==='attendance'){
+        title='Take attendance'
+        const editing=ref?attendanceFor(store,ref):undefined
+        body=<AttendanceForm store={store} batches={editing?[editing.batch]:scope.batches} initialBatch={editing?.batch.id} initialSheet={editing?.sheet} close={close}
+          commit={(batch,sheet,message)=>saveWorkflowForm(current=>applyAttendanceWorkflow(current,batch,sheet,ref),message,source)}/>
+      }else if(workflow==='employer'&&ref){
+        const employer=store.employers.find(item=>item.id===ref.id)
+        title='Edit employer'
+        if(employer)body=<EmployerEditForm employer={employer} store={store} scope={scope} close={close}
+          save={update=>saveWorkflowForm(update,'Employer updated successfully',source)}/>
+      }else{
+        const editor=openWorkflowForm(store,scope,workflow,ref,saved)
+        title=editor.action.title
+        body=<ActionForm action={editor.action} store={store} scope={scope} defaults={editor.values} close={close} commit={values=>{
+          const fields=formFields(editor.action,store,scope,values)
+          const changed=ref?fields.filter(field=>!field.readOnly&&values[field.key]!==editor.initial[field.key]).map(field=>field.label):[]
+          return saveWorkflowForm(current=>applyWorkflowForm(current,workflow,values,ref,saved,changed),ref?'Record updated successfully':editor.action.title,source,!ref)
+        }}/>
+      }
+    }else if(item.kind==='candidate-record'){
       const {editor}=item
       title=editor.kind==='add'?'Add candidate':editor.kind==='import'?'Import mobilisation list':editor.kind==='register'?'Register candidate':editor.kind==='edit-registration'?'Edit registration':'Edit mobilisation record'
       body=<CandidateRecordForm editor={editor} store={store} scope={scope} register={register} readOnly={!canEditPage('Mobilisation')} close={close} save={async command=>{
@@ -368,7 +435,7 @@ function Dashboard(){
     }
     if(!body)body=<Empty title="Record unavailable" detail="Return to the records and choose another item."/>
     const key=item.kind+(item.kind==='detail'?item.detail.id:item.kind==='form'?item.action.title:item.kind==='task'||item.kind==='quality'?item.name:'')
-    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'||item.kind==='candidate-record'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
+    return <Drawer key={key} title={title||'Record'} subtitle={subtitle} close={close} modal={item.kind==='form'||item.kind==='attendance'||item.kind==='candidate-record'||item.kind==='workflow'} notices={notificationRegion}>{overlay.length>1&&<button className="back-link" onClick={close}>‹ Back to previous view</button>}{body}</Drawer>
   }
   return <LanguageProvider value={{language,tx}}><>
     <Sidebar page={page} go={go} open={mobile} close={()=>setMobile(false)} about={()=>{push({kind:'about'});setMobile(false)}} tx={tx} collapsed={navCollapsed} toggle={()=>setNavCollapsed(value=>!value)}/>
@@ -383,13 +450,11 @@ function Dashboard(){
       </header>
       <FiltersBar key={page+language} page={page} filters={filters} set={updateFilters} store={store} clear={()=>setFilters({...FILTERS,fy:'2026–27'})} tx={tx}/>
       <main id="main-content">
-        <Hero page={page} tx={tx}>{page==='Training'&&canEdit&&<div className="page-actions">
-          <button className="button secondary" onClick={()=>start(actions.find(a=>a.title==='Create batch')!)}>{tx('Create batch')}</button>
-          <button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Enroll candidate')!)}><Plus size={16}/> {tx('Enroll candidate')}</button>
-        </div>}</Hero>
+        <Hero page={page} tx={tx}/>
         <div className="section-heading"><div><h2>{tx('Key indicators')}</h2></div>
           {canEdit&&page==='Assessment'&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Record assessment')!)}><Plus size={17}/> {tx('Record assessment')}</button>}
-          {canEdit&&['Placement & Retention','Employers'].includes(page)&&<div className="page-actions">{page==='Employers'&&<button className="button primary" onClick={()=>start(actions[0])}><Plus size={17}/> {tx(actions[0].title)}</button>}<button className="button secondary" aria-expanded={actionMenu} onClick={()=>setActionMenu(!actionMenu)}><Ellipsis size={17}/> <span>{tx('Actions')}</span></button>{actionMenu&&<><button className="popover-scrim" aria-label="Dismiss actions" onClick={()=>setActionMenu(false)}/><div className="action-menu">{actions.slice(1).filter(a=>page!=='Placement & Retention'||a.title!=='Add Follow-up Record').map(a=><button key={a.title} onClick={()=>start(a)}>{tx(a.title)}</button>)}</div></>}</div>}
+          {canEdit&&page==='Employers'&&<button className="button primary" onClick={()=>void startWorkflow('employer')}><Plus size={17}/> {tx('Add employer')}</button>}
+          {canEdit&&page==='Placement & Retention'&&<div className="page-actions"><button className="button secondary" aria-expanded={actionMenu} onClick={()=>setActionMenu(!actionMenu)}><Ellipsis size={17}/> <span>{tx('Actions')}</span></button>{actionMenu&&<><button className="popover-scrim" aria-label="Dismiss actions" onClick={()=>setActionMenu(false)}/><div className="action-menu">{actions.slice(1).filter(a=>page!=='Placement & Retention'||a.title!=='Add Follow-up Record').map(a=><button key={a.title} onClick={()=>start(a)}>{tx(a.title)}</button>)}</div></>}</div>}
         </div>
         {!canEdit&&<div className="read-only-banner"><ShieldCheck size={17}/><span><strong>{tx('View only')}</strong> · {tx('You have view access on this page.')}</span></div>}
         {page==='Assessment'&&<div className="warning"><CircleHelp size={19}/><div><strong>{tx('Assessment definition pending')}</strong><p>{tx('Agree comparable instruments and improvement thresholds before treating these results as official.')} {tx('The demo currently uses')} {store.threshold} {tx('points.')}</p></div>{canEdit&&<button className="button secondary" onClick={()=>start(actions[actions.length-1])}>{tx('Configure threshold')}</button>}</div>}
@@ -400,11 +465,20 @@ function Dashboard(){
           <TrendPanel title={numbered(page,10,'Monthly program activity')} scope={scope} select={chartSelect} page={page}/>
           <div className="chart-grid">{charts.slice(0,2).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,11+i,spec.title)}} select={chartSelect} page={page}/>)}</div>
         </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={scope} store={store} register={register} open={editor=>push({kind:'candidate-record',editor})} notify={notify} canEdit={canEdit} storageError={initialRegister.error}/></>
-        :page==='Training'?<><TrainingSummary scope={scope}/><AttendanceByDay scope={scope}/><TrainingOperations scope={scope} start={start} openAttendance={()=>push({kind:'attendance'})} canEdit={canEdit}/><Table title={numbered(page,8,'Batches and enrollment')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
+        :page==='Training'?<>
+          <TrainingSummary scope={scope} action={canEdit?<button className="button primary" onClick={()=>void startWorkflow('completion')}>{tx('Mark session / module complete')}</button>:undefined}/>
+          <AttendanceByDay scope={scope} action={canEdit?<button className="button secondary" onClick={()=>void startWorkflow('attendance')}>{tx('Take attendance')}</button>:undefined}/>
+          <TrainingOperations scope={scope}/>
+          <Table title={numbered(page,8,'Batches and enrollment')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify} action={canEdit?<div className="page-actions">
+            <button className="button secondary" onClick={()=>void startWorkflow('batch')}>{tx('Create batch')}</button>
+            <button className="button primary" onClick={()=>void startWorkflow('enrollment')}><Plus size={16}/> {tx('Enroll candidate')}</button>
+          </div>:undefined}/>
+          {registerFor('Training')}
+        </>
         :page==='Assessment'?<><div className="chart-grid">{numberedCharts.slice(0,4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><div className="chart-grid">{numberedCharts.slice(4).map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div>{canEdit&&<AssessmentBatchEntry scope={scope} store={store} saveStore={saveStore}/>}<Table title={numbered(page,12,'Batches')} {...batchRecords(scope.batches,scope,openDetail)} notify={notify}/></>
-        :page==='Employment Readiness'?<><div className="chart-grid"><BarPanel spec={{...charts[0],title:numbered(page,5,charts[0].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[2],title:numbered(page,6,charts[2].title),primary:'Placement-ready',second:'Due candidates'}} select={chartSelect} page={page}/><BarPanel spec={{...charts[3],title:numbered(page,7,charts[3].title)}} select={chartSelect} page={page}/></div><div className="readiness-quick"><strong>Quick filters</strong>{[['profile','Incomplete profiles'],['documents','Unverified documents'],['resume','Missing resumes']].map(([key,label])=><button key={key} aria-pressed={readinessFilter===key} onClick={()=>setReadinessFilter(readinessFilter===key?'':key)}>{label}</button>)}</div><Table title={numbered(page,8,'Candidate readiness')} {...personRecords(readinessPeople,scope,store,openDetail,page)} notify={notify} action={canEdit?<button className="button primary" onClick={()=>start(ACTIONS['Employment Readiness'].find(a=>a.title==='Update candidate readiness')!)}><Plus size={15}/> {tx('Update candidate readiness')}</button>:undefined}/></>
-        :page==='Placement & Retention'?<><div className="workflow-heading"><div><span>Placement workflow</span><h2>Placement opportunities and outcomes</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Placement Record')!)}>{tx('Add Placement Record')}</button>}</div><div className="chart-grid"><FunnelPanel title={numbered(page,5,charts[0].title)} spec={charts[0]}/>{charts.slice(1,7).map((spec,index)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,6+index,spec.title)}} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,12,'Placement records')} {...placementAttemptRecords(scope,store,openDetail)} notify={notify}/><div className="workflow-heading retention"><div><span>Post-placement follow-up</span><h2>Retention and employment status</h2></div>{canEdit&&<button className="button primary" onClick={()=>start(actions.find(a=>a.title==='Add Follow-up Record')!)}>{tx('Add Follow-up Record')}</button>}</div><div className="retention-group"><RetentionPanel title={numbered(page,13,'Employment retention by milestone')} scope={scope} select={chartSelect} page={page}/><div className="chart-grid"><BarPanel spec={{...charts[7],title:numbered(page,14,charts[7].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[8],title:numbered(page,15,charts[8].title)}} select={chartSelect} page={page}/></div></div><Table title={numbered(page,16,'Follow-up records')} {...followupRecords(scope,openDetail)} notify={notify}/></>
-        :page==='Employers'?<><div className="chart-grid">{numberedCharts.map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,13,'Employer pipeline')} {...workspace} notify={notify}/></>:null}
+        :page==='Employment Readiness'?<><div className="chart-grid"><BarPanel spec={{...charts[0],title:numbered(page,5,charts[0].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[2],title:numbered(page,6,charts[2].title),primary:'Placement-ready',second:'Due candidates'}} select={chartSelect} page={page}/><BarPanel spec={{...charts[3],title:numbered(page,7,charts[3].title)}} select={chartSelect} page={page}/></div><div className="readiness-quick"><strong>Quick filters</strong>{[['profile','Incomplete profiles'],['documents','Unverified documents'],['resume','Missing resumes']].map(([key,label])=><button key={key} aria-pressed={readinessFilter===key} onClick={()=>setReadinessFilter(readinessFilter===key?'':key)}>{label}</button>)}</div><Table title={numbered(page,8,'Candidate readiness')} {...editRows(personRecords(readinessPeople,scope,store,openDetail,page),'readiness')} plainFirst staticRows showEdit={canEdit} notify={notify}/>{registerFor('Employment Readiness')}</>
+        :page==='Placement & Retention'?<><div className="workflow-heading"><div><span>Placement workflow</span><h2>Placement opportunities and outcomes</h2></div></div><div className="chart-grid"><FunnelPanel title={numbered(page,5,charts[0].title)} spec={charts[0]}/>{charts.slice(1,7).map((spec,index)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,6+index,spec.title)}} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,12,'Placement records')} {...editRows(placementAttemptRecords(scope,store,openDetail),'placement')} plainFirst staticRows showEdit={canEdit} notify={notify} action={canEdit?<button className="button primary" onClick={()=>void startWorkflow('placement')}>{tx('Add Placement Record')}</button>:undefined}/><div className="workflow-heading retention"><div><span>Post-placement follow-up</span><h2>Retention and employment status</h2></div></div><div className="retention-group"><RetentionPanel title={numbered(page,13,'Employment retention by milestone')} scope={scope} select={chartSelect} page={page}/><div className="chart-grid"><BarPanel spec={{...charts[7],title:numbered(page,14,charts[7].title)}} select={chartSelect} page={page}/><BarPanel spec={{...charts[8],title:numbered(page,15,charts[8].title)}} select={chartSelect} page={page}/></div></div><Table title={numbered(page,16,'Follow-up records')} {...editRows(followupRecords(scope,openDetail),'followup')} plainFirst staticRows showEdit={canEdit} notify={notify} action={canEdit?<button className="button primary" onClick={()=>void startWorkflow('followup')}>{tx('Add Follow-up Record')}</button>:undefined}/>{registerFor('Placement & Retention')}</>
+        :page==='Employers'?<><div className="chart-grid">{numberedCharts.map(spec=><BarPanel key={spec.title} spec={spec} select={chartSelect} page={page}/>)}</div><Table title={numbered(page,13,'Employer pipeline')} {...employersForPage()} plainFirst staticRows showEdit={canEdit} notify={notify}/>{registerFor('Employers')}</>:null}
         <footer className="main-footer"><span>Voice of Needy Foundation · Livelihood Integrated Data System</span><span><FlaskConical size={14}/> All records and figures are fictional.</span></footer>
       </main>
     </div>
