@@ -1,3 +1,4 @@
+import {FieldError,checkMobilisationDate,checkRegistrationCandidate,indiaDate,noReadyCandidates,readyForRegistration,todayBoundary,validCalendarDate} from './mobilisation-rules.ts'
 import {candidateAliases,candidateNumber,hasEnrollment,mobilisationId,nextCandidateId,nextRegistrationId,waitingForEnrollment} from './registration.ts'
 import {localToday} from './training.ts'
 import {AS_OF, CENTRES, CHECKS, CONTACT_OUTCOMES, DISABILITIES, DISTRICTS, DOMAINS, DROPOUT, EDUCATION, FOLLOW_STATES, GENDERS, JOBS, MILESTONES, MOBILISERS, MODULES, NONJOIN, PROJECTS, SOURCES, SUITABILITY, current, day, event, id, month, newPerson, sessionsForBatch} from './data.ts'
@@ -7,7 +8,7 @@ import type {Page, Scope} from './metrics.ts'
 
 type Option = string | {value:string;label:string}
 type Fields = Record<string,string>
-export type FormField = {key:string; label:string; type?:'date'|'number'|'textarea'|'file'|'resume'; options?:readonly Option[]; optional?:boolean; value?:string; min?:number;max?:number;section?:string;readOnly?:boolean;placeholder?:string}
+export type FormField = {key:string; label:string; type?:'date'|'number'|'textarea'|'file'|'resume'; options?:readonly Option[]; optional?:boolean; value?:string; min?:string|number;max?:string|number;hint?:string;section?:string;readOnly?:boolean;placeholder?:string}
 export type Action = {title:string; target?:'person'|'batch'|'employer'; saveLabel?:string; fields:(s:Store,scope:Scope,values:Fields)=>FormField[]; apply:(s:Store,values:Fields)=>Store}
 const selection=(key:string,label:string,options:readonly Option[],optional=false):FormField=>({key,label,options,optional})
 const entry=(key:string,label:string,optional=false,value?:string):FormField=>({key,label,optional,value})
@@ -88,7 +89,7 @@ function importRows(text:string,...headers:readonly string[][]){
   if(rows.some(r=>r.length!==head.length))fail('Every row must have the same number of columns as the header.')
   return rows
 }
-const isDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s&&s<=AS_OF
+const isDate=(s:string)=>validCalendarDate(s)&&s<=AS_OF
 const outreachHeader=['candidate_name','phone','assigned_date','education']
 const previousOutreachHeader=['candidate_id',...outreachHeader]
 const legacyOutreachHeader=[...previousOutreachHeader,'registration_id']
@@ -106,25 +107,27 @@ function withAssessment(p:Participant,phase:Phase,date:string,scores:Record<stri
 const registerCandidate=person('Register candidate',(s,_scope,v)=>{
   const candidate=s.people.find(p=>p.key===v.record)
   const section=(name:string,field:FormField):FormField=>({...field,section:name})
-  const providedDate=v.date||candidate?.registered||AS_OF
+  const today=indiaDate()
+  const providedDate=candidate?.registered||today
   const fields:FormField[]=[
     {...entry('registrationId','Registration ID',true,candidate?.registration?.registrationId),readOnly:true,placeholder:'Assigned on save'},
-    {...date('date','Registration date'),value:providedDate},
-    entry('name','Full name',false,candidate?.name),date('dob','Date of birth'),selection('gender','Gender',GENDERS),selection('disability','Type of disability',DISABILITIES),number('disabilityPercentage','Disability percentage',0,100),entry('udid','UDID number',true),entry('aadhaarLast4','Aadhaar last 4 digits',true),selection('education','Education',EDUCATION),
+    {...date('date','Registration date',providedDate),min:candidate?.contacted&&(!candidate.registered||candidate.registered>=candidate.contacted)?candidate.contacted:undefined,max:today,hint:'Choose the assigned date or later, up to today.'},
+    entry('name','Full name',false,candidate?.name),{...date('dob','Date of birth',''),max:today,hint:'Choose today or an earlier date.'},selection('gender','Gender',GENDERS),selection('disability','Type of disability',DISABILITIES),number('disabilityPercentage','Disability percentage',0,100),entry('udid','UDID number',true),entry('aadhaarLast4','Aadhaar last 4 digits',true),selection('education','Education',EDUCATION),
     section('Contact and guardian',entry('phone','Contact number',false,candidate?.phone)),entry('email','Email address',true),selection('district','District',DISTRICTS),entry('address','Permanent address'),entry('guardianName','Guardian / parent name'),entry('guardianContact','Guardian contact number'),entry('alternateContact','Alternate guardian number',true),entry('emergencyContact','Emergency contact person and number'),
     section('Medical and support',entry('medications','Medications',true)),entry('allergies','Allergies',true),selection('residenceRequired','Residential facility required',['Yes','No']),entry('accommodationNeeds','Accommodation or support requirements',true),
     section('Programme registration',selection('rulesAcknowledged','Rules explained and acknowledged',['Yes'])),selection('mediaConsent','Photo / video / testimonial consent',['Yes','No']),selection('declaration','Information declaration accepted',['Yes']),selection('managerApproval','Programme manager approval',['Approved','Pending'])
   ]
   const registration=candidate?.registration
   const previous=registration?{...registration,dob:registration.dateOfBirth,declaration:'Yes',gender:candidate?.gender,disability:candidate?.disability,education:candidate?.education,district:candidate?.district}:undefined
-  return fields.map(field=>field.value!==undefined||!previous?field:{...field,value:previous[field.key as keyof typeof previous]})
+  return fields.map(field=>(field.value!==undefined&&field.key!=='dob')||!previous?field:{...field,value:previous[field.key as keyof typeof previous]})
 },(p,v,s)=>{
-  if(!p.registered&&!p.checks['Documents verified'])fail('Verify candidate documents before registration.')
-  if(!p.registered&&p.response!=='Interested')fail('Record an interested response before registration.')
-  if(v.rulesAcknowledged!=='Yes'||v.declaration!=='Yes')fail('Rules acknowledgement and the information declaration are required.')
-  if(!/^\d{4}$/.test(v.aadhaarLast4)&&v.aadhaarLast4)fail('Store only the final four Aadhaar digits in this demonstration.')
-  if(!isDate(v.date)||!v.name?.trim())fail('Choose a valid registration date and name.')
-  requireDate(v.date,p.contacted,'Registration date')
+  if(!p.registered)checkRegistrationCandidate(p)
+  if(v.rulesAcknowledged!=='Yes')throw new FieldError('rulesAcknowledged','Confirm that the rules were explained and acknowledged by selecting Yes.')
+  if(v.declaration!=='Yes')throw new FieldError('declaration','Accept the information declaration by selecting Yes.')
+  if(!/^\d{4}$/.test(v.aadhaarLast4)&&v.aadhaarLast4)throw new FieldError('aadhaarLast4','Enter exactly the last four Aadhaar digits, or leave this field blank.')
+  if(!v.name?.trim())throw new FieldError('name','Enter the candidate’s full name.')
+  if(v.date!==p.registered)checkMobilisationDate('date','Registration date',v.date,{min:{date:p.contacted,label:'Assigned date'},max:todayBoundary()})
+  if(v.dob&&v.dob!==p.registration?.dateOfBirth)checkMobilisationDate('dob','Date of birth',v.dob,{max:todayBoundary()})
   const registrationId=p.registration?.registrationId||nextRegistrationId(s.people,v.name,v.date)
   return {...(p.registered?{}:{centre:'',batch:'',project:'',candidateId:'',enrolled:''}),name:v.name,phone:v.phone,gender:v.gender,disability:v.disability,education:v.education,district:v.district,eligibility:'Eligible',outcome:p.enrolled?p.outcome:'Registered',registered:v.date,participantId:p.participantId||id('P'),registration:{registrationId,date:v.date,dateOfBirth:v.dob,disabilityPercentage:v.disabilityPercentage,udid:v.udid,aadhaarLast4:v.aadhaarLast4,email:v.email,address:v.address,guardianName:v.guardianName,guardianContact:v.guardianContact,alternateContact:v.alternateContact,emergencyContact:v.emergencyContact,medications:v.medications,allergies:v.allergies,residenceRequired:v.residenceRequired,accommodationNeeds:v.accommodationNeeds,mediaConsent:v.mediaConsent,rulesAcknowledged:v.rulesAcknowledged,managerApproval:v.managerApproval}}
 })
@@ -188,22 +191,34 @@ export const ACTIONS:Record<Page,Action[]>={
     {title:'Upload target list',fields:fieldList(selection('mobiliser','Assign all rows to mobiliser',MOBILISERS),csv(MOBILISATION_CSV_HEADER)),apply:(s,v)=>{
       const existing=new Set(s.people.map(person=>candidateIdKey(mobilisationId(person))))
       const incoming:Participant[]=[]
-      for(const row of importRows(v.csv,MOBILISATION_CSV_HEADER,previousOutreachHeader,legacyOutreachHeader,outreachHeader)){
+      let rows:string[][]
+      try{rows=importRows(v.csv,MOBILISATION_CSV_HEADER,previousOutreachHeader,legacyOutreachHeader,outreachHeader)}
+      catch(error){throw new FieldError('csv',error instanceof Error?error.message:'Unable to read file.')}
+      const today=todayBoundary()
+      for(const [index,row] of rows.entries()){
+        const rowNumber=index+2
         const [candidateId='',name,phone,date,education,registrationId]=row.length===outreachHeader.length?['',...row]:row
-        if(registrationId)fail('Registration IDs are assigned by the registration form.')
-        if(candidateId&&/^\d{4}-(?:[A-Z]{3}-\d{4}|(?:BLN|HES|MYS|HUB)-.+-\d{3})$/i.test(candidateId))fail('Import a Mobilisation ID only.')
+        if(registrationId)throw new FieldError('csv','Row {row} contains a Registration ID. Clear it and import again.',{row:rowNumber})
+        if(candidateId&&/^\d{4}-(?:[A-Z]{3}-\d{4}|(?:BLN|HES|MYS|HUB)-.+-\d{3})$/i.test(candidateId))throw new FieldError('csv','Row {row} uses {value} as a Mobilisation ID. Enter a Mobilisation ID or leave it blank.',{row:rowNumber,value:candidateId})
         const key=candidateIdKey(candidateId)
         if(key&&existing.has(key))continue
-        if(!isDate(date)||!name||!/^\+?[0-9 ()-]{8,15}$/.test(phone)||!EDUCATION.includes(education))fail('A row contains an invalid assigned date, phone number, or education category. Use the CSV template.')
+        try{checkMobilisationDate('csv','Assigned date',date,{max:today})}
+        catch(error){
+          if(!(error instanceof FieldError))throw error
+          throw new FieldError('csv','Row {row}: '+error.message,{...error.values,row:rowNumber},error.dates)
+        }
+        if(!name)throw new FieldError('csv','Row {row} has no candidate name. Enter a name and import again.',{row:rowNumber})
+        if(!/^\+?[0-9 ()-]{8,15}$/.test(phone))throw new FieldError('csv','Row {row} has an invalid phone number ({value}). Enter 8 to 15 phone characters.',{row:rowNumber,value:phone})
+        if(!EDUCATION.includes(education))throw new FieldError('csv','Row {row} has an invalid education category ({value}). Use a category listed in the template.',{row:rowNumber,value:education})
         const assignedId=candidateId||id('C')
         existing.add(candidateIdKey(assignedId))
         incoming.push({...mobilisedPerson(assignedId,date),name,phone,source:'Telecalling',education,mobiliser:v.mobiliser,events:[event('Target list uploaded',date,'Assigned to '+v.mobiliser)]})
       }
-      if(!incoming.length)fail('All Mobilisation IDs in this file already exist.')
+      if(!incoming.length)throw new FieldError('csv','All Mobilisation IDs in this file already exist. Remove those rows or use the existing candidate records.')
       return {...s,people:[...s.people,...incoming]}
     }},
-    {title:'Add candidate',fields:fieldList(entry('name','Candidate name'),entry('phone','Phone number'),selection('mobiliser','Mobiliser',MOBILISERS),date('date','Assigned date'),selection('education','Education',EDUCATION)),apply:(s,v)=>{
-      if(!/^\+?[0-9 ()-]{8,15}$/.test(v.phone))fail('Enter a valid phone number.')
+    {title:'Add candidate',fields:fieldList(entry('name','Candidate name'),entry('phone','Phone number'),selection('mobiliser','Mobiliser',MOBILISERS),{...date('date','Assigned date',indiaDate()),max:indiaDate(),hint:'Choose today or an earlier date.'},selection('education','Education',EDUCATION)),apply:(s,v)=>{
+      if(!/^\+?[0-9 ()-]{8,15}$/.test(v.phone))throw new FieldError('phone','Phone number ({value}) is invalid. Enter 8 to 15 phone characters, with an optional leading +.',{value:v.phone})
       const candidate={...mobilisedPerson(id('C'),v.date),name:v.name,phone:v.phone,source:'Telecalling',education:v.education,mobiliser:v.mobiliser,events:[event('Candidate added',v.date,'Assigned to '+v.mobiliser)]}
       return {...s,people:[...s.people,candidate]}
     }},
@@ -213,7 +228,7 @@ export const ACTIONS:Record<Page,Action[]>={
       const ineligible=v.contactOutcome.startsWith('Ineligible')
       const response=interested?'Interested':declined||ineligible?'Declined':'Unreachable'
       const eligibility=ineligible?'Ineligible':interested?'Eligible':p.eligibility
-      requireDate(v.date,p.contacted,'Contact outcome date')
+      checkMobilisationDate('date','Contact date',v.date,{min:{date:p.contacted,label:'Assigned date'},max:todayBoundary()})
       return {contactOutcome:v.contactOutcome,response,eligibility,outcome:declined||ineligible?'Did not join':'Pending',nonjoin:ineligible?v.contactOutcome:declined?v.contactOutcome:'',nextContact:v.next||''}
     }),
     verify,registerCandidate,schedule,
@@ -392,8 +407,8 @@ export function formFields(action:Action,s:Store,scope:Scope,v:Fields) {
     :action.title==='Add Placement Record'||ACTIONS.Training.includes(action)||ACTIONS['Employment Readiness'].includes(action)||ACTIONS['Placement & Retention'].includes(action)
       ?scope.people.filter(hasEnrollment):scope.people
   if(action===registerCandidate){
-    const people=scope.people.filter(person=>!person.registered||person.key===v.record)
-    return [selection('record','Candidate',peopleOptions({...scope,people},mobilisationId)),...action.fields(s,scope,v)]
+    const people=scope.people.filter(person=>readyForRegistration(person)||person.registered&&person.key===v.record)
+    return [{...selection('record','Candidate',peopleOptions({...scope,people},mobilisationId)),placeholder:noReadyCandidates},...action.fields(s,scope,v)]
   }
   const target=action.target
   const options=target==='person'?peopleOptions({...scope,people:scopedPeople}):target==='batch'?batchOptions({...s,batches:scope.batches}):employerOptions(scope)

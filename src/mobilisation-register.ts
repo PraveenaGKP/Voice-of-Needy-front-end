@@ -1,6 +1,8 @@
+import {FieldError,checkMobilisationDate,checkRegistrationCandidate,indiaDate,needsOutreachFollowup,readyForRegistration,todayBoundary} from './mobilisation-rules.ts'
+export {indiaDate} from './mobilisation-rules.ts'
 import {identityLock} from './registration.ts'
 import {ACTIONS} from './actions.ts'
-import {AS_OF, CONTACT_OUTCOMES, id} from './data.ts'
+import {CONTACT_OUTCOMES, id} from './data.ts'
 import type {Participant,Store} from './data.ts'
 
 export const DEMO_USER='Praveena (demo)'
@@ -51,18 +53,8 @@ export function applyRegister(store:Store,register:RegisterState):Store{
   return {...store,people}
 }
 
-export function indiaDate(date=new Date()){
-  return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(date)
-}
 export function indiaTime(iso:string,language:'en'|'kn'){
   return new Intl.DateTimeFormat(language==='kn'?'kn-IN':'en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}).format(new Date(iso))
-}
-
-function requireDate(date:string,min?:string,max=AS_OF){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
-    new Date(date).toISOString().slice(0,10)!==date||date>max||min&&date<min){
-    throw Error('Check the assigned date and follow-up dates.')
-  }
 }
 
 export function previousFollowups(candidate:Participant,change?:CandidateChanges){
@@ -75,9 +67,10 @@ export function previousFollowups(candidate:Participant,change?:CandidateChanges
 export function reviseRegister(current:Store,state:RegisterState,command:Command,now=new Date()){
   const {kind,values}=command
   const stamp={at:now.toISOString(),by:DEMO_USER}
+  const today=todayBoundary(indiaDate(now))
   const register={...state}
   if(kind==='add'||kind==='import'){
-    if(kind==='add')requireDate(values.date)
+    if(kind==='add')checkMobilisationDate('date','Assigned date',values.date,{max:today})
     const action=kind==='add'?mobilisationAction:importAction
     const next=action.apply(current,values)
     for(const person of next.people.slice(current.people.length)){
@@ -87,38 +80,41 @@ export function reviseRegister(current:Store,state:RegisterState,command:Command
   }
 
   const candidate=current.people.find(p=>p.key===values.record)
-  if(!candidate)throw Error('Choose an available record before saving.')
+  if(kind==='register')checkRegistrationCandidate(candidate)
+  if(!candidate)throw new FieldError('record','Choose an available record before saving.')
   const previous=state[candidate.key]??{patch:{}}
   let updated:Participant
   let change:CandidateChanges
   if(kind==='register'||kind==='edit-registration'){
-    if(kind==='register'&&(candidate.registered||!command.eligible?.includes(candidate.key)))throw Error('Choose a mobilised candidate from table 2.10.')
-    if(kind==='edit-registration'&&!candidate.registered)throw Error('Choose an available record before saving.')
-    const keepingRecordedDate=kind==='edit-registration'&&values.date===candidate.registered
-    requireDate(values.date,keepingRecordedDate?undefined:candidate.contacted)
-    const registrationStore=keepingRecordedDate&&candidate.contacted>values.date
-      ? {...current,people:current.people.map(p=>p.key===candidate.key?{...p,contacted:values.date}:p)}
-      : current
-    const next=registrationAction.apply(registrationStore,values)
-    updated={...next.people.find(p=>p.key===candidate.key)!,contacted:candidate.contacted}
+    if(kind==='register'&&!command.eligible?.includes(candidate.key))throw new FieldError('record','Choose a candidate who is ready for registration.')
+    if(kind==='edit-registration'&&!candidate.registered)throw new FieldError('record','Choose an available record before saving.')
+    const next=registrationAction.apply(current,values)
+    updated=next.people.find(p=>p.key===candidate.key)!
     change={...previous,outreach:previous.outreach??outreachDetails(candidate),registration:kind==='register'?{entered:stamp}:{...previous.registration,edited:stamp}}
   }else{
-    requireDate(values.date,undefined,candidate.registered&&candidate.registered<AS_OF&&values.date!==candidate.contacted?candidate.registered:AS_OF)
+    const assignedChanged=values.date!==candidate.contacted
+    if(assignedChanged){
+      const limit=candidate.registered&&candidate.registered<today.date?{date:candidate.registered,label:'Registration date'}:today
+      checkMobilisationDate('date','Assigned date',values.date,{max:limit})
+    }
     const details={...(previous.outreach??outreachDetails(candidate)),contacted:values.date,education:values.education,district:values.district,
       gender:values.gender,disability:values.disability,source:values.source,mobiliser:values.mobiliser,duplicate:values.duplicate==='Yes'}
     const checks={...candidate.checks}
-    if(values.documents==='Verified')checks['Documents verified'] ||= AS_OF
+    if(values.documents==='Verified')checks['Documents verified'] ||= today.date
     else delete checks['Documents verified']
     const {name,phone,education,district,gender,disability,...shared}=outreachDetails({...candidate,...details})
     updated={...candidate,...shared,checks,...(!candidate.registered?{education,district,gender,disability}:{}),quality:values.documents==='Verified'?'Verified':candidate.quality==='Missing data'?'Missing data':'Partially verified'}
     let followups=previous.followups
     if(values.contactOutcome||values.contactDate||values.next||values.note){
-      if(!CONTACT_OUTCOMES.some(outcome=>outcome===values.contactOutcome))throw Error('Choose a contact response and date for the follow-up.')
-      requireDate(values.contactDate,values.date)
-      if(values.next)requireDate(values.next,values.contactDate,'9999-12-31')
-      const next=contactAction.apply({...current,people:[updated]},{...values,date:values.contactDate})
-      const response=next.people[0]
-      updated={...response,events:updated.events,...(candidate.registered?{outcome:candidate.outcome,eligibility:candidate.eligibility,nonjoin:candidate.nonjoin}:{})}
+      if(!CONTACT_OUTCOMES.some(outcome=>outcome===values.contactOutcome))throw new FieldError('contactOutcome','Choose a contact response before saving the contact date, follow-up date or notes.')
+      checkMobilisationDate('contactDate','Contact date',values.contactDate,{min:{date:values.date,label:'Assigned date'},max:today})
+      if(!values.next&&needsOutreachFollowup(values.contactOutcome))throw new FieldError('next','{response} needs a follow-up. Choose the contact date ({date}) or later.',{response:values.contactOutcome},{date:values.contactDate})
+      if(values.next)checkMobilisationDate('next','Next follow-up date',values.next,{min:{date:values.contactDate,label:'Contact date'}})
+      const latest=previousFollowups(candidate,previous).find(item=>item.response)
+      if(!latest||values.contactDate>=latest.date){
+        const response=contactAction.apply({...current,people:[updated]},{...values,date:values.contactDate}).people[0]
+        updated={...response,events:updated.events,...(candidate.registered?{outcome:candidate.outcome,eligibility:candidate.eligibility,nonjoin:candidate.nonjoin}:{})}
+      }
       followups=[...followups??[],{id:id('OUT'),date:values.contactDate,response:values.contactOutcome,next:values.next,note:values.note}]
     }
     change={...previous,outreach:details,followups,mobilisation:{...previous.mobilisation,edited:stamp}}
@@ -128,7 +124,7 @@ export function reviseRegister(current:Store,state:RegisterState,command:Command
     if(updated[key]!==candidate[key])Object.assign(patch,{[key]:updated[key]})
   }
   register[candidate.key]={...change,patch}
-  return {store:{...current,people:current.people.map(p=>p.key===candidate.key?updated:p)},register}
+  return {store:{...current,people:current.people.map(p=>p.key===candidate.key?updated:p)},register,readyName:kind==='edit-mobilisation'&&!readyForRegistration(candidate)&&readyForRegistration(updated)?updated.name:undefined}
 }
 
 export async function saveRegister(store:Store,visible:RegisterState,command:Command,verifyRevision:()=>Promise<void>){
@@ -136,7 +132,10 @@ export async function saveRegister(store:Store,visible:RegisterState,command:Com
   return navigator.locks.request(identityLock,async()=>{
     const raw=localStorage.getItem(storageKey)
     const latest:RegisterState=raw?JSON.parse(raw):{}
-    if(JSON.stringify(latest)!==JSON.stringify(visible))throw Error('Records changed in another tab. Reload to use the latest version.')
+    if(JSON.stringify(latest)!==JSON.stringify(visible)){
+      if(command.kind==='register')checkRegistrationCandidate(applyRegister(store,latest).people.find(p=>p.key===command.values.record))
+      throw Error('Records changed in another tab. Reload to use the latest version.')
+    }
     await verifyRevision()
     const next=reviseRegister(store,latest,command)
     localStorage.setItem(storageKey,JSON.stringify(next.register))

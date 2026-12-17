@@ -26,6 +26,7 @@ import type {Language} from './i18n'
 import {CandidateRecordForm,MobilisationTables} from './mobilisation-tables'
 import type {CandidateEditor} from './mobilisation-tables'
 import {applyRegister,readRegister,registrationAction,saveRegister} from './mobilisation-register'
+import {indiaDate,readyForRegistration} from './mobilisation-rules'
 import {candidateNumber,hasEnrollment,identityLedgerKey,identityLock,migrateCandidateLifecycle,mobilisationId} from './registration'
 import type {RegisterState} from './mobilisation-register'
 import type {RecordRow} from './components'
@@ -292,9 +293,17 @@ function Dashboard(){
     const allowed=action===quickAction?canEdit:PAGES.some(p=>canEditPage(p)&&ACTIONS[p].includes(action))
     if(!allowed){notify(tx('You have view access on this page.'));return}
     if(action===workflowAction('enrollment')){void startWorkflow('enrollment');return}
+    if(page==='Mobilisation'&&defaults?.record&&['Record contact response','Add candidate note','Verify documents','Schedule outreach follow-up','Mark possible duplicate'].includes(action.title)){
+      push({kind:'candidate-record',editor:{kind:'edit-mobilisation',id:defaults.record}})
+      return
+    }
+    if(page==='Mobilisation'&&(action.title==='Upload target list'||action.title==='Add candidate')){
+      push({kind:'candidate-record',editor:{kind:action.title==='Add candidate'?'add':'import'}})
+      return
+    }
     if(action===registrationAction){
       const candidate=store.people.find(person=>person.key===defaults?.record)
-      push({kind:'candidate-record',editor:candidate?.registered?{kind:'edit-registration',id:candidate.key}:{kind:'register',eligible:scope.people.filter(person=>!person.registered).map(person=>person.key)}})
+      push({kind:'candidate-record',editor:candidate?.registered?{kind:'edit-registration',id:candidate.key}:{kind:'register',eligible:mobilisationScope.people.filter(readyForRegistration).map(person=>person.key)}})
       return
     }
     push({kind:'form',action,defaults})
@@ -328,6 +337,7 @@ function Dashboard(){
     return scoped(store,filters,at)
   },[store,filters,page])
   const scope=base
+  const mobilisationScope=useMemo(()=>page==='Mobilisation'?scoped(store,filters,indiaDate()):base,[page,store,filters,base])
   const cards=metrics(page,scope).slice(0,4).map((card,index)=>
     page==='Overview'&&index===3&&!ASSESSMENT_ENABLED
       ? {name:card.name,value:null,detail:'Data not available',unavailable:true}
@@ -414,14 +424,15 @@ function Dashboard(){
     }else if(item.kind==='candidate-record'){
       const {editor}=item
       title=editor.kind==='add'?'Add candidate':editor.kind==='import'?'Import mobilisation list':editor.kind==='register'?'Register candidate':editor.kind==='edit-registration'?'Edit registration':'Edit mobilisation record'
-      body=<CandidateRecordForm editor={editor} store={store} scope={scope} register={register} readOnly={!canEditPage('Mobilisation')} close={close} save={async command=>{
+      body=<CandidateRecordForm editor={editor} store={store} scope={mobilisationScope} register={register} readOnly={!canEditPage('Mobilisation')} close={close} save={async command=>{
         if(workflowRevision===null||workflowRevision<0)throw Error('The register could not be opened.')
         const next=await saveRegister(store,register,command,()=>verifyWorkflowRevision(workflowRevision))
         setStore(next.store)
         setRegister(next.register)
         close()
         requestAnimationFrame(()=>{
-          if(command.kind==='edit-mobilisation'||command.kind==='edit-registration')notify('Candidate record updated successfully')
+          if(next.readyName)notify(tx('Saved. {name} is now ready for registration.').replace('{name}',next.readyName))
+          else if(command.kind==='edit-mobilisation'||command.kind==='edit-registration')notify('Candidate record updated successfully')
           else notify(command.kind==='add'?'Add candidate':command.kind==='import'?'Upload target list':'Register candidate',true)
         })
       }}/>
@@ -485,7 +496,7 @@ function Dashboard(){
           <MoreInsights title={tx('More candidate profile')} detail={tx('District and education views')}><div className="chart-grid">{charts.slice(4).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,8+i,spec.title)}} select={chartSelect} page={page}/>)}</div></MoreInsights>
           <TrendPanel title={numbered(page,10,'Monthly program activity')} scope={scope} select={chartSelect} page={page}/>
           <div className="chart-grid">{charts.slice(0,2).map((spec,i)=><BarPanel key={spec.title} spec={{...spec,title:numbered(page,11+i,spec.title)}} select={chartSelect} page={page}/>)}</div>
-        </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={scope} store={store} register={register} open={editor=>push({kind:'candidate-record',editor})} notify={notify} canEdit={canEdit} storageError={initialRegister.error}/></>
+        </>:page==='Mobilisation'?<><MobiliserTargets title={numbered(page,5,'Mobiliser monthly targets')} scope={scope} canEdit={canEdit} start={start} tx={tx}/><div className="chart-grid">{charts.map((spec,index)=>{const titled={...spec,title:numbered(page,6+index,spec.title)};return spec.title.includes('Registration funnel')?<FunnelPanel key={spec.title} title={titled.title} spec={titled}/>:<BarPanel key={spec.title} spec={titled} select={chartSelect} page={page}/>})}</div><MobilisationTables scope={mobilisationScope} store={store} register={register} open={editor=>push({kind:'candidate-record',editor})} notify={notify} canEdit={canEdit} storageError={initialRegister.error}/></>
         :page==='Training'?<>
           <TrainingSummary scope={scope} action={canEdit?<button className="button primary" onClick={()=>void startWorkflow('completion')}>{tx('Mark session / module complete')}</button>:undefined}/>
           <AttendanceByDay scope={scope} action={canEdit?<button className="button secondary" onClick={()=>void startWorkflow('attendance')}>{tx('Take attendance')}</button>:undefined}/>

@@ -71,7 +71,7 @@ test('Missing denominators render as unavailable instead of zero percent',()=>{
 test('Mobilisation cards follow assigned, response, ready, and registered stages',()=>{
   const assigned=newPerson('C-1','2026-11-01')
   const responded={...newPerson('C-2','2026-11-01'),key:'K-2',participantId:'P-2',contactOutcome:'Busy',response:'Unreachable' as const}
-  const ready={...newPerson('C-3','2026-11-01'),key:'K-3',participantId:'P-3',contactOutcome:'Interested – registration visit planned',response:'Interested' as const,eligibility:'Eligible' as const,checks:{'Documents verified':'2026-11-02'}}
+  const ready={...newPerson('C-3','2026-11-01'),key:'K-3',participantId:'P-3',contactOutcome:'Interested – registration visit planned',contactOutcome:'Interested – registration visit planned',response:'Interested' as const,eligibility:'Eligible' as const,checks:{'Documents verified':'2026-11-02'}}
   const registered={...ready,key:'K-4',participantId:'P-4',candidateId:'C-4',registered:'2026-11-10'}
   const cards=metrics('Mobilisation',scoped({...emptyStore(),people:[assigned,responded,ready,registered]},FILTERS))
   assert.deepEqual(cards.slice(0,4).map(card=>card.value),[4,3,2,1])
@@ -81,7 +81,7 @@ test('Mobilisation cards follow assigned, response, ready, and registered stages
 test('Registration and enrollment are separate workflow actions',()=>{
   assert.equal(ACTIONS.Mobilisation[0].title,'Upload target list')
   assert.equal(ACTIONS.Mobilisation.some(action=>action.title==='Add target candidate'),false)
-  const candidate={...newPerson('C-1','2026-11-01'),key:'K-1',name:'Demo Candidate',phone:'9000000001',response:'Interested' as const,eligibility:'Eligible' as const,checks:{'Documents verified':'2026-11-02'}}
+  const candidate={...newPerson('C-1','2026-11-01'),key:'K-1',name:'Demo Candidate',phone:'9000000001',contactOutcome:'Interested – registration visit planned',response:'Interested' as const,eligibility:'Eligible' as const,checks:{'Documents verified':'2026-11-02'}}
   const batch={id:'BT-DEMO',centre:'Hubballi',project:'Project Udaan',start:'2026-11-10',end:'2026-12-20',seats:25,sessions:[],events:[]}
   const store={...emptyStore(),people:[candidate],batches:[batch]}
   const action=ACTIONS.Mobilisation.find(action=>action.title==='Register candidate')
@@ -157,8 +157,8 @@ test('Mobilisation imports accept only mobilisation data and skip repeated IDs',
   assert.equal(action.apply(updated,legacy).people.length,3)
   const csv=rows=>({mobiliser:'Mobiliser 1',csv:rows.join('\n')})
   assert.throws(()=>action.apply(updated,csv([header+',centre',incoming+',Mysuru'])),/listed CSV headers/)
-  assert.throws(()=>action.apply(updated,csv([header+',registration_id',incoming+',2026-NEW-1001'])),/assigned by the registration form/)
-  assert.throws(()=>action.apply(updated,csv([MOBILISATION_CSV_HEADER.join(','),incoming.replace('C-02','2026-HES-2611-2-001')])),/Mobilisation ID only/)
+  assert.throws(()=>action.apply(updated,csv([header+',registration_id',incoming+',2026-NEW-1001'])),/contains a Registration ID/)
+  assert.throws(()=>action.apply(updated,csv([MOBILISATION_CSV_HEADER.join(','),incoming.replace('C-02','2026-HES-2611-2-001')])),/uses .* as a Mobilisation ID/)
   assert.equal(updated.people[1].candidateId,'')
   assert.equal(updated.people[1].centre,'')
 })

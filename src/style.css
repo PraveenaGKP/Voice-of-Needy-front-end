@@ -202,3 +202,9 @@ button,input,select,textarea{font-size:var(--type-body)}
 .employer-section-content>.button,.employer-section-record>.button{justify-self:start}
 .employer-section-record{display:grid;gap:8px;padding:10px;background:#f2f9fc;border-radius:6px}
 .static-record-rows .scroll-table tbody tr{cursor:default}
+.action-form .form-field [aria-invalid="true"]{border:2px solid #a32759;border-radius:7px}
+.form-field .field-hint{font-size:var(--type-body);color:var(--muted)}
+.registration-checklist{padding:10px 12px;background:#f0faff;border:1px solid var(--line);border-radius:7px}
+.registration-checklist ul{margin:4px 0 0;padding-inline-start:20px}
+.registration-readiness-cell .badge{white-space:normal;min-width:155px}
+.registration-readiness-cell .badge>span{flex:none}
