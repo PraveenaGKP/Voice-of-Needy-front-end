@@ -41,3 +41,19 @@ test('A placement edit keeps its ID and does not consume a second vacancy seat',
   assert.equal(capacity(correct.store),vacancy.seats)
   assert.equal(correct.store.people.find(item=>item.key===person.key)?.joining,'')
 })
+
+
+test('Readiness saved from the header and then the row retains one candidate record and note',()=>{
+  const store=seed()
+  const candidate=store.people.find(person=>person.batch&&person.enrolled&&!person.trained)!
+  const values={record:candidate.key,batch:candidate.batch,date:AS_OF,note:'First observation',role:'Retail associate',
+    district:'Dharwad',relocation:'Yes',travel:'Fictional travel',access:'Fictional access',readinessDecision:'Save progress'}
+  const first=applyWorkflowForm(store,'readiness',values)
+  const second=applyWorkflowForm(first.store,'readiness',{...values,note:'Second observation'},first.record,first.saved)
+  const third=applyWorkflowForm(second.store,'readiness',{...values,note:'Third observation'})
+  assert.deepEqual(first.record,third.record)
+  assert.equal(third.store.people.length,store.people.length)
+  const notes=third.store.people.find(person=>person.key===candidate.key)?.events.filter(item=>item.label==='Update candidate readiness')
+  assert.deepEqual(notes?.map(item=>item.note),['Third observation'])
+  assert.throws(()=>applyWorkflowForm(first.store,'readiness',{...values,batch:'other batch'}),/selected batch/)
+})

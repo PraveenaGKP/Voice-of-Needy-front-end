@@ -37,7 +37,7 @@ export function MetricCard({m,icon,colour,onClick,simple=false,targetTotal}:{m:M
 }
 export type RecordRow={edit?:()=>void;sortValues?:Record<string,string|number>;id:string;status:string;values:Record<string,string|number>;open:()=>void}
 export type Column={key:string;label:string;status?:boolean}
-export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,staticRows=false,filters}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;staticRows?:boolean;filters?:ReactNode}){
+export function Table({title,rows,columns,notify,compact=false,initialSort,action,statusOptions,hideStatus=false,emptyTitle,showEdit=false,plainFirst=false,staticRows=false,filters,namedExport=false}:{title:string;description?:string;rows:RecordRow[];columns:Column[];notify:(s:string)=>void;compact?:boolean;initialSort?:string;action?:ReactNode;statusOptions?:readonly string[];hideStatus?:boolean;emptyTitle?:string;showEdit?:boolean;plainFirst?:boolean;staticRows?:boolean;filters?:ReactNode;namedExport?:boolean}){
   const {tx}=useLanguage()
   const [search,setSearch]=useState('')
   const [filter,setFilter]=useState('')
@@ -61,7 +61,7 @@ export function Table({title,rows,columns,notify,compact=false,initialSort,actio
     const csv=[columns.map(c=>quote(c.label)).join(','),...matching.map(r=>columns.map(c=>quote(r.values[c.key]??'')).join(','))].join('\r\n')
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
     const link=document.createElement('a');link.href=url; link.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-demo.csv'; link.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000);notify(tx('Exported {count} fictional records.').replace('{count}',integer(matching.length)))
+    setTimeout(()=>URL.revokeObjectURL(url),1000);notify(tx(namedExport?'Exported {count} fictional records from {title}.':'Exported {count} fictional records.').replace('{count}',integer(matching.length)).replace('{title}',tx(title)))
   }
   return <section className={'panel table-panel '+(compact?'compact':'')+(staticRows?' static-record-rows':'')} aria-label={tx(title)}>
     <div className="panel-heading"><div><h2>{tx(title)}</h2></div><div className="table-heading-actions">{action}<button className="button secondary" onClick={exportRows} disabled={!matching.length}><Download size={15}/> {tx('Export CSV')}</button></div></div>
@@ -84,7 +84,7 @@ export function FormFooter({close,saving=false,reading=false,label='Save update'
   const {tx}=useLanguage()
   return <div className="form-footer"><button type="button" className="button secondary" onClick={close} disabled={saving}>{tx('Cancel')}</button><button type="submit" className="button primary" disabled={reading||saving}>{tx(saving?'Saving…':reading?'Reading file…':label)}</button></div>
 }
-export function ActionForm({action,store,scope,defaults,save,close,commit,lockedCandidate=false,readOnly=false,children}:{action:Action;store:Store;scope:Scope;defaults?:Record<string,string>;save?:(s:Store)=>void;close:()=>void;commit?:(values:Record<string,string>)=>Promise<void>;lockedCandidate?:boolean;readOnly?:boolean;children?:ReactNode}){
+export function ActionForm({action,store,scope,defaults,save,close,commit,lockedCandidate=false,readOnly=false,resetOnRecordChange=false,children}:{action:Action;store:Store;scope:Scope;defaults?:Record<string,string>;save?:(s:Store)=>void;close:()=>void;commit?:(values:Record<string,string>)=>Promise<void>;lockedCandidate?:boolean;readOnly?:boolean;resetOnRecordChange?:boolean;children?:ReactNode}){
   const {tx}=useLanguage()
   const [values,set]=useState(defaults??{})
   const {saving,error,setError,run}=useSave()
@@ -93,6 +93,8 @@ export function ActionForm({action,store,scope,defaults,save,close,commit,locked
   const fields=formFields(action,store,scope,values)
   const setValue=(key:string,value:string)=>{
     set(current=>{
+      if(resetOnRecordChange&&key==='batch')return {batch:value,record:''}
+      if(resetOnRecordChange&&key==='record')return {batch:current.batch,record:value}
       const next={...current,[key]:value}
       if(key==='employer'||key==='record')delete next.vacancy
       if(commit&&key==='placementEmployer')delete next.placementVacancy

@@ -8,10 +8,10 @@ import {entryTypes,pageEntries,workflowPages} from './workflow-register'
 import type {RegisterEntry,SummaryPart,WorkflowKind,WorkflowPage} from './workflow-register'
 
 const titles:Record<WorkflowPage,string>={
-  Training:'3.9 Training register',
-  'Employment Readiness':'5.9 Candidate readiness register',
-  'Placement & Retention':'6.17 Placement and follow-up register',
-  Employers:'7.14 Employer register',
+  Training:'3.9 Batch/enrollment record register',
+  'Employment Readiness':'5.9 Candidates readiness record register',
+  'Placement & Retention':'6.17 Placement and follow-up records register',
+  Employers:'7.14 Employer record register',
 }
 const columns:Column[]=[
   {key:'date',label:'Date and time'}, {key:'type',label:'Entry type'}, {key:'name',label:'Record'},
@@ -56,7 +56,7 @@ export function WorkflowRegisterTable({page,revision,open,canEdit,notify}:{page:
   return <div className="mobilisation-register">
     <p className="drawer-explainer">{tx('Demo user')} · {tx(DEMO_USER)} · {tx('India time (IST)')}</p>
     {result.error&&!loading&&<p role="alert" className="inline-error">{tx('The register could not be opened.')}</p>}
-    <Table title={titles[page]} columns={columns} rows={rows} plainFirst staticRows showEdit={canEdit} hideStatus notify={notify}
+    <Table title={titles[page]} columns={columns} rows={rows} plainFirst staticRows showEdit={canEdit} hideStatus namedExport notify={notify}
       emptyTitle={loading?'Loading register…':period==='Today'&&!rows.length?'No entries today':undefined}
       filters={<div className="register-filters">
         <label className="select-control"><select aria-label={tx('Register date filter')} value={period} onChange={event=>setPeriod(event.target.value as Period)}>

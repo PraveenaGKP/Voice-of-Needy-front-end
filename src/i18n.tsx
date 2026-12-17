@@ -3,10 +3,10 @@ import {createContext, useContext} from 'react'
 export type Language = 'en' | 'kn'
 
 const kn: Record<string,string> = {
-  "Training register":"ತರಬೇತಿ ದಾಖಲಾತಿ",
-  "Candidate readiness register":"ಅಭ್ಯರ್ಥಿ ಸಿದ್ಧತಾ ದಾಖಲಾತಿ",
-  "Placement and follow-up register":"ಉದ್ಯೋಗ ನಿಯೋಜನೆ ಮತ್ತು ಅನುಸರಣೆ ದಾಖಲಾತಿ",
-  "Employer register":"ಉದ್ಯೋಗದಾತರ ದಾಖಲಾತಿ",
+  "Batch/enrollment record register":"ಬ್ಯಾಚ್ / ದಾಖಲಾತಿ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
+  "Candidates readiness record register":"ಅಭ್ಯರ್ಥಿಗಳ ಸಿದ್ಧತಾ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
+  "Placement and follow-up records register":"ಉದ್ಯೋಗ ನಿಯೋಜನೆ ಮತ್ತು ಅನುಸರಣೆ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
+  "Employer record register":"ಉದ್ಯೋಗದಾತರ ದಾಖಲೆಗಳ ನೋಂದಣಿ",
   "Session / module completion":"ಅಧಿವೇಶನ / ಮಾಡ್ಯೂಲ್ ಪೂರ್ಣಗೊಳಿಸುವಿಕೆ",
   "Batch created":"ಬ್ಯಾಚ್ ರಚಿಸಲಾಗಿದೆ",
   "Candidate enrolled":"ಅಭ್ಯರ್ಥಿ ದಾಖಲಾಗಿದ್ದಾರೆ",
@@ -207,6 +207,7 @@ const kn: Record<string,string> = {
   'Import mobilisation list':'ಸಮುದಾಯ ಸಂಪರ್ಕ ಪಟ್ಟಿಯನ್ನು ಆಮದು ಮಾಡಿ',
   'Download monthly template':'ಮಾಸಿಕ ನಮೂನೆಯನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ',
   'Monthly mobilisation template downloaded.':'ಮಾಸಿಕ ಸಮುದಾಯ ಸಂಪರ್ಕ ನಮೂನೆಯನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗಿದೆ.',
+  'Exported {count} fictional records from {title}.':'{title} ನಿಂದ {count} ಕಾಲ್ಪನಿಕ ದಾಖಲೆಗಳನ್ನು ರಫ್ತು ಮಾಡಲಾಗಿದೆ.',
   'Exported {count} fictional records.':'{count} ಕಾಲ್ಪನಿಕ ದಾಖಲೆಗಳನ್ನು ರಫ್ತು ಮಾಡಲಾಗಿದೆ.',
   'records':'ದಾಖಲೆಗಳು',
   'Saving…':'ಉಳಿಸಲಾಗುತ್ತಿದೆ…',

@@ -75,11 +75,23 @@ function pendingSessions(batch:Batch,details:SavedDetails){
 export function openWorkflowForm(store:Store,scope:Scope,kind:Exclude<WorkflowKind,'attendance'|'employer'>|'employer',ref?:RecordRef,saved?:SavedDetails){
   const original=workflowAction(kind)
   let action=original, values:Record<string,string>={}
+  if(kind==='readiness'&&!ref){
+    const enrolledScope={...scope,people:store.people.filter(person=>person.enrolled)}
+    action=formAction(original,(s,_sc,v)=>{
+      const person=v.record?store.people.find(item=>item.key===v.record&&item.enrolled&&item.batch===v.batch):undefined
+      const latest=person?.events.findLast(event=>event.label===original.title)
+      return formFields(original,s,enrolledScope,v).map(field=>{
+        if(field.key==='date'&&latest)return {...field,value:latest.date}
+        if(field.key==='note'&&latest)return {...field,value:latest.note}
+        return field
+      })
+    })
+  }
   if(ref){
     if(kind==='readiness'||kind==='enrollment'){
       const person=byPerson(store,ref.id)
       const notes=person.events.findLast(event=>event.label===original.title)
-      const recordedDate=person.checks['Trainer sign-off']||notes?.date||scope.at
+      const recordedDate=notes?.date||person.checks['Trainer sign-off']||scope.at
       values={...saved?.values,record:person.key,batch:person.batch,date:kind==='enrollment'?person.enrolled:recordedDate,note:notes?.note??saved?.values.note??''}
       action=formAction(original,(s,sc,v)=>[
         text('candidateName','Candidate name',person.name),text('candidateId','Candidate ID',person.candidateId),
@@ -226,18 +238,22 @@ export function applyWorkflowForm(store:Store,kind:Exclude<WorkflowKind,'attenda
     const person=byPerson(store,ref?.id??values.record)
     values.record=person.key
     let existing=store
-    if(kind==='readiness')values.batch=person.batch
+    if(kind==='readiness'){
+      if(!ref&&(!person.enrolled||!values.batch||values.batch!==person.batch))throw Error('Choose a candidate from the selected batch.')
+      values.batch=person.batch
+    }
     if(kind==='enrollment'&&ref&&values.batch!==person.batch){
       const hasAttendance=store.batches.some(batch=>batch.id===person.batch&&batch.attendanceSheets?.some(sheet=>sheet.marks[person.key]))
       if(hasAttendance)throw Error('This enrolment has attendance. Keep its current batch.')
       existing=replacePerson(store,{...person,enrolled:''})
     }
     next=action.apply(existing,values)
-    if(ref&&saved?.eventId){
+    const eventId=saved?.eventId??(kind==='readiness'?person.events.findLast(item=>item.label===action.title)?.id:undefined)
+    if(eventId){
       const p=byPerson(next,person.key)
-      next=replacePerson(next,{...p,events:person.events.map(item=>item.id===saved.eventId?{...item,date:values.date,note:values.note}:item)})
+      next=replacePerson(next,{...p,events:person.events.map(item=>item.id===eventId?{...item,date:values.date,note:values.note}:item)})
     }
-    details={values,eventId:saved?.eventId??byPerson(next,person.key).events.at(-1)?.id}
+    details={values,eventId:eventId??byPerson(next,person.key).events.at(-1)?.id}
     record={kind,id:person.key};name=person.name;publicId=person.candidateId
     summary=[values.batch,kind==='readiness'?values.readinessDecision:values.date]
   }else if(kind==='placement'){
